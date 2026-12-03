@@ -1,6 +1,7 @@
 """Restricted FastAPI entry point for a single MediaWorker-managed PixlStash vault."""
 
 import argparse
+from html import escape
 from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
@@ -8,7 +9,13 @@ import sqlite3
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 
 from pixlstash.corvus.gallery import make_gallery_router, read_set
@@ -69,6 +76,14 @@ def create_app(vault, identity, state_dir, frontend=None):
         )
         return response
 
+    @app.get("/auth/workspace.js")
+    def workspace_script():
+        return Response(
+            "if (window.parent !== window) window.parent.postMessage("
+            "{type:'workspace.login'}, document.documentElement.dataset.workspaceOrigin);",
+            media_type="application/javascript",
+        )
+
     @app.get("/")
     @app.get("/set/{set_id:int}")
     def gallery(request: Request, set_id: int | None = None):
@@ -76,6 +91,17 @@ def create_app(vault, identity, state_dir, frontend=None):
             access = identity.authorize(request)
         except HTTPException as error:
             if error.status_code == 401 and not request.headers.get("Authorization"):
+                if (
+                    settings.workspace_origin
+                    and request.headers.get("sec-fetch-dest") == "iframe"
+                ):
+                    return HTMLResponse(
+                        '<!doctype html><html data-workspace-origin="'
+                        + escape(settings.workspace_origin, quote=True)
+                        + '"><head><meta charset="utf-8"><title>PixlStash</title></head>'
+                        '<body><script src="/auth/workspace.js"></script></body></html>',
+                        status_code=401,
+                    )
                 return RedirectResponse(
                     "/auth/login?" + urlencode({"return_to": request.url.path}), 303
                 )

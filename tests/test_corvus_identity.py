@@ -28,6 +28,7 @@ def device(tmp_path, monkeypatch):
         ("https://host.example",),
         "vault",
         "publisher",
+        "https://host.example",
     )
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     store = tmp_path / "logout.db"
@@ -168,9 +169,18 @@ def test_vault_boundary_and_worker_decision(device, monkeypatch):
     )
 
 
-def test_pkce_login_logout_and_replay(device, monkeypatch):
+@pytest.mark.parametrize(
+    "return_to",
+    [
+        {"return_to": "/set/2"},
+        {
+            "returnTo": "https://host.example/workspace/pixlstash?libraryId=01234567-89ab-cdef-0123-456789abcdef&attemptRef=mill-17"
+        },
+    ],
+)
+def test_pkce_login_logout_and_replay(device, monkeypatch, return_to):
     client, oidc, signed, store = device
-    login = client.get("auth/login", params={"return_to": "/set/2"})
+    login = client.get("auth/login", params=return_to)
     auth_params = parse_qs(urlsplit(login.headers["Location"]).query)
     assert auth_params["code_challenge_method"] == ["S256"]
     assert (
@@ -198,7 +208,9 @@ def test_pkce_login_logout_and_replay(device, monkeypatch):
     monkeypatch.setattr(oidc, "token", exchange)
     args = {"code": "code", "state": auth_params["state"][0]}
     response = client.get("auth/callback", params=args)
-    assert response.status_code == 303 and response.headers["Location"] == "/set/2"
+    assert response.status_code == 303 and response.headers["Location"] == next(
+        iter(return_to.values())
+    )
     assert client.get("auth/callback", params=args).status_code == 401
     assert client.get("/api/v1/session").json()["sub"] == "operator"
     assert client.post("auth/logout").status_code == 403
@@ -229,3 +241,46 @@ def test_pkce_login_logout_and_replay(device, monkeypatch):
         ).status_code
         == 400
     )
+
+
+def test_unsigned_catalog_iframe_requests_top_level_login(device):
+    client, oidc, *_ = device
+    for path in ("/", "/set/24"):
+        page = client.request("GET", path, headers={"Sec-Fetch-Dest": "iframe"})
+        assert page.status_code == 401
+        assert "location" not in page.headers
+        assert 'data-workspace-origin="https://host.example"' in page.text
+        assert 'src="/auth/workspace.js"' in page.text
+        direct = client.request("GET", path, headers={"Sec-Fetch-Dest": "document"})
+        assert direct.status_code == 303
+        assert parse_qs(urlsplit(direct.headers["location"]).query)["return_to"] == [
+            path
+        ]
+    script = client.get("auth/workspace.js")
+    assert script.status_code == 200
+    assert "window.parent !== window" in script.text
+    assert "document.documentElement.dataset.workspaceOrigin" in script.text
+
+
+def test_workspace_rejects_untrusted_and_ambiguous_returns(device):
+    client, *_ = device
+    base = "https://host.example/workspace/pixlstash"
+    uid = "01234567-89ab-cdef-0123-456789abcdef"
+    for target in (
+        "/",
+        "https://other.example/workspace/pixlstash?libraryId=" + uid,
+        "https://host.example@outside.example/workspace/pixlstash?libraryId=" + uid,
+        base + "/other?libraryId=" + uid,
+        base + "?attemptRef=job",
+        base + "?libraryId=" + uid + "#fragment",
+        base + "?libraryId=wrong",
+        base + "?libraryId=" + uid + "&libraryId=" + uid,
+        base + "?libraryId=" + uid + "&returnTo=elsewhere",
+        base + "?libraryId=" + uid + "&attemptRef=%0a",
+    ):
+        assert client.get("auth/login", params={"returnTo": target}).status_code == 400
+    for params in (
+        [("returnTo", base + "?libraryId=" + uid), ("return_to", "/")],
+        [("returnTo", base + "?libraryId=" + uid), ("returnTo", "/")],
+    ):
+        assert client.get("auth/login", params=params).status_code == 400

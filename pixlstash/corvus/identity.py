@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 from threading import Lock
 import time
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import jwt
 import requests
@@ -57,6 +57,7 @@ class Settings:
     parents: tuple[str, ...]
     vault_uuid: str
     publisher_key: str = field(repr=False)
+    workspace_origin: str | None = None
 
     @classmethod
     def from_env(cls):
@@ -72,6 +73,10 @@ class Settings:
             for p in os.getenv("CORVUS_PIXLSTASH_FRAME_ORIGINS", "").split(",")
             if p.strip()
         )
+        shell = os.getenv("CORVUS_PIXLSTASH_WORKSPACE_ORIGIN", "").strip()
+        workspace_origin = endpoint(shell, origin=True) if shell else None
+        if workspace_origin and workspace_origin not in parents:
+            raise ValueError("The workspace origin must be a configured frame parent")
         clients = {
             p.strip()
             for p in os.getenv("CORVUS_MEDIA_USER_CLIENTS", "").split(",")
@@ -88,7 +93,39 @@ class Settings:
             parents,
             required("PIXLSTASH_VAULT_UUID"),
             required("PIXLSTASH_TOKEN"),
+            workspace_origin,
         )
+
+
+def workspace_return(target, origin):
+    route = "/workspace/pixlstash"
+    if not origin or not target.startswith(origin + route + "?") or "#" in target:
+        raise HTTPException(400, "Invalid workspace return")
+    try:
+        pairs = parse_qsl(
+            urlsplit(target).query,
+            strict_parsing=True,
+            max_num_fields=2,
+            keep_blank_values=True,
+        )
+    except ValueError:
+        raise HTTPException(400, "Invalid workspace query")
+    values = dict(pairs)
+    library = values.get("libraryId", "")
+    attempt = values.get("attemptRef", "")
+    if (
+        len(values) != len(pairs)
+        or values.keys() - {"libraryId", "attemptRef"}
+        or not re.fullmatch(
+            r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", library
+        )
+        or (
+            "attemptRef" in values
+            and (not attempt or len(attempt) > 512 or not attempt.isprintable())
+        )
+    ):
+        raise HTTPException(400, "Invalid workspace context")
+    return origin + route + "?" + urlencode(pairs)
 
 
 @dataclass(frozen=True)
@@ -273,8 +310,17 @@ class IdentityProvider:
         callback = self.settings.origin + "/auth/callback"
 
         @router.get("/auth/login")
-        def login(return_to: str = "/"):
-            if not re.fullmatch(r"/(?:set/[1-9][0-9]*)?", return_to):
+        def login(request: Request, return_to: str = "/", returnTo: str | None = None):
+            if any(
+                len(request.query_params.getlist(key)) > 1
+                for key in ("return_to", "returnTo")
+            ):
+                raise HTTPException(400, "Ambiguous return target")
+            if returnTo is not None:
+                if "return_to" in request.query_params:
+                    raise HTTPException(400, "Ambiguous return target")
+                return_to = workspace_return(returnTo, self.settings.workspace_origin)
+            elif not re.fullmatch(r"/(?:set/[1-9][0-9]*)?", return_to):
                 raise HTTPException(400, "Invalid return path")
             state, browser, nonce, verifier = (
                 secrets.token_urlsafe(32) for _ in range(4)

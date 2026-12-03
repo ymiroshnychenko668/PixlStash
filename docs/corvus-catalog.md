@@ -21,6 +21,7 @@ Set the printed hub registration UUID as `CORVUS_PIXLSTASH_VAULT_UUID` in both s
 | `CORVUS_MEDIA_URL` | Internal Worker origin, HTTPS or loopback HTTP |
 | `CORVUS_PIXLSTASH_ORIGIN` | Public HTTPS origin registered with Keycloak. Callback `/auth/callback`, back-channel logout `/auth/backchannel-logout`, post-logout redirect `/`. |
 | `CORVUS_PIXLSTASH_FRAME_ORIGINS` | Comma-separated exact trusted host origins allowed to embed the gallery |
+| `CORVUS_PIXLSTASH_WORKSPACE_ORIGIN` | Optional MediaServer shell origin, included in the frame origins above. Configure the PixlStash workspace section’s `loginUrl` as `/auth/login` on the catalog origin. An anonymous iframe requests top-level login from its parent. The shell accepts `workspace.login` only from its active catalog frame and exact catalog origin. The BFF binds the validated shell return route, library and optional attempt to the OIDC transaction. Direct visits return to the local gallery or selected set. |
 
 ```sh
 python -m pixlstash.corvus.app --state-dir /srv/pixlstash/server --vault /srv/pixlstash/device-vault --port 9538
