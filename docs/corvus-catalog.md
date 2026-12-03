@@ -51,7 +51,7 @@ The optional personal Pinterest source has its own authorization, scopes, encryp
 ## Checks
 
 ```sh
-python -m pytest --noconftest -q tests/test_corvus_*.py
+python -m pytest -q tests/test_corvus_*.py
 (cd frontend && npm test -- src/corvus && npm run build)
 ```
 

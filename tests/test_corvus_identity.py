@@ -136,7 +136,7 @@ def test_vault_boundary_and_worker_decision(device, monkeypatch):
     assert [
         r["id"] for r in client.get("/api/v1/picture_sets", headers=viewer).json()
     ] == [one]
-    assert client.get("/set/200", headers=viewer).status_code == 404
+    assert client.get("set/200", headers=viewer).status_code == 404
     assert client.get("/api/v1/pictures", headers=viewer).json()["total"] == 0
     for claim in (
         {"sid": ""},
@@ -170,7 +170,7 @@ def test_vault_boundary_and_worker_decision(device, monkeypatch):
 
 def test_pkce_login_logout_and_replay(device, monkeypatch):
     client, oidc, signed, store = device
-    login = client.get("/auth/login", params={"return_to": "/set/2"})
+    login = client.get("auth/login", params={"return_to": "/set/2"})
     auth_params = parse_qs(urlsplit(login.headers["Location"]).query)
     assert auth_params["code_challenge_method"] == ["S256"]
     assert (
@@ -197,21 +197,21 @@ def test_pkce_login_logout_and_replay(device, monkeypatch):
 
     monkeypatch.setattr(oidc, "token", exchange)
     args = {"code": "code", "state": auth_params["state"][0]}
-    response = client.get("/auth/callback", params=args)
+    response = client.get("auth/callback", params=args)
     assert response.status_code == 303 and response.headers["Location"] == "/set/2"
-    assert client.get("/auth/callback", params=args).status_code == 401
+    assert client.get("auth/callback", params=args).status_code == 401
     assert client.get("/api/v1/session").json()["sub"] == "operator"
-    assert client.post("/auth/logout").status_code == 403
+    assert client.post("auth/logout").status_code == 403
     assert (
         client.post(
-            "/auth/backchannel-logout", data={"logout_token": id_token}
+            "auth/backchannel-logout", data={"logout_token": id_token}
         ).status_code
         == 401
     )
     logout = signed(aud="pixlstash", events={auth.LOGOUT_EVENT: {}}, jti="logout-id")
     assert (
         client.post(
-            "/auth/backchannel-logout", data={"logout_token": logout}
+            "auth/backchannel-logout", data={"logout_token": logout}
         ).status_code
         == 200
     )
@@ -225,7 +225,7 @@ def test_pkce_login_logout_and_replay(device, monkeypatch):
     )
     assert (
         client.get(
-            "/auth/login", params={"return_to": "https://elsewhere.example"}
+            "auth/login", params={"return_to": "https://elsewhere.example"}
         ).status_code
         == 400
     )
