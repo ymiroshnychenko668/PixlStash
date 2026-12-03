@@ -72,6 +72,7 @@ RUN pip install --no-cache-dir \
     "sqlmodel>=0.0.45" \
     alembic \
     cryptography \
+    "PyJWT>=2.13,<3" \
     passlib \
     "bcrypt<4.0.0" \
     nvidia-ml-py \

@@ -9,6 +9,7 @@ on:
       - 'frontend/**'
       - requirements.txt
       - pyproject.toml
+      - "Dockerfile*"
   workflow_dispatch:
 
 permissions:
@@ -49,4 +50,7 @@ jobs:
           "$CATALOG_PYTHON" -m ruff check pixlstash/corvus tests/test_corvus_*.py
           "$CATALOG_PYTHON" -m ruff format --check pixlstash/corvus tests/test_corvus_*.py
           "$CATALOG_PYTHON" -m pytest --noconftest -q tests/test_corvus_*.py
+          "$CATALOG_PYTHON" -m pytest --noconftest -q \
+            tests/test_architecture_guardrails.py::test_dockerfiles_install_every_runtime_dependency \
+            tests/test_architecture_guardrails.py::test_requirements_pins_satisfy_pyproject_specifiers
           "$CATALOG_PYTHON" -m pixlstash.corvus.app --initialize --state-dir "$RUNNER_TEMP/state" --vault "$RUNNER_TEMP/device-vault"
