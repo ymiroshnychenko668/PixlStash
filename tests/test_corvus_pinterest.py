@@ -119,7 +119,9 @@ def harness(tmp_path):
     def new_client():
         app = FastAPI()
         app.include_router(
-            create_pinterest_router(user, db, settings, httpx.MockTransport(upstream))
+            create_pinterest_router(
+                user, db, settings, httpx.MockTransport(upstream), "https://shell.test"
+            )
         )
         return TestClient(app, follow_redirects=False)
 
@@ -128,10 +130,12 @@ def harness(tmp_path):
     )
 
 
-def start(client, actor):
+def start(client, actor, **options):
     status = client.get(ROOT + "/status", headers=actor).json()
     response = client.post(
-        ROOT + "/consent", headers=actor, params={"view": status["view"], "set_id": 42}
+        ROOT + "/consent",
+        headers=actor,
+        params={"view": status["view"], "set_id": 42, **options},
     )
     assert response.status_code == 200
     args = parse_qs(urlsplit(response.json()["authorizationUrl"]).query)
@@ -175,6 +179,39 @@ def test_denied_consent_bound_to_user_session_issuer_and_consumed(harness):
     )
     assert not harness.upstream.calls
     assert c.get(ROOT + "/status", headers=ALICE).json()["connected"] is False
+
+
+@pytest.mark.parametrize(
+    "answer,marker", [({"error": "access_denied"}, "denied"), ({"code": "alice"}, "1")]
+)
+def test_consent_returns_to_the_bound_workspace(harness, answer, marker):
+    c = harness.client
+    route = "https://shell.test/workspace/pixlstash?libraryId=01234567-89ab-cdef-0123-456789abcdef&attemptRef=mill-8"
+    view = c.get(ROOT + "/status", headers=ALICE).json()["view"]
+    for target in (
+        route.replace("shell.test", "other.test"),
+        route + "&extra=1",
+        route + "#pins",
+    ):
+        assert (
+            c.post(
+                ROOT + "/consent",
+                headers=ALICE,
+                params={"view": view, "returnTo": target},
+            ).status_code
+            == 400
+        )
+    state = start(c, ALICE, returnTo=route)
+    callback = c.get(
+        ROOT + "/callback",
+        headers=ALICE,
+        params={"state": state, **answer, "returnTo": "https://ignored.test/"},
+    )
+    assert callback.status_code == 303
+    assert callback.headers["location"] == route + "#pinterest=" + marker
+    assert c.get(ROOT + "/status", headers=ALICE).json()["connected"] is (
+        "code" in answer
+    )
 
 
 def test_personal_pages_bound_to_account_session_board_and_consent(harness):

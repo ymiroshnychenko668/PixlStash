@@ -40,7 +40,11 @@ def create_app(vault, identity, state_dir, frontend=None):
     )
     app.include_router(make_gallery_router(vault, identity.authorize), prefix="/api/v1")
     app.include_router(
-        create_pinterest_router(identity.user, state_dir / "pinterest.db")
+        create_pinterest_router(
+            identity.user,
+            state_dir / "pinterest.db",
+            workspace_origin=settings.workspace_origin,
+        )
     )
 
     @app.middleware("http")

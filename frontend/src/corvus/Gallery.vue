@@ -165,9 +165,15 @@ async function refreshSession() {
   }
 }
 
+function galleryUrl(id) {
+  const url = new URL(id ? "/set/" + id : "/", location.origin);
+  const returnTo = new URLSearchParams(location.search).get("returnTo");
+  if (returnTo) url.searchParams.set("returnTo", returnTo);
+  return url.href;
+}
+
 function chooseSet(event) {
-  const id = event.target.value;
-  window.location.assign(id ? "/set/" + id : "/");
+  window.location.assign(galleryUrl(event.target.value));
 }
 
 function visibility() {
@@ -209,7 +215,7 @@ async function createCollection() {
       headers: { "Content-Type": "application/json", "X-Corvus-CSRF": "1" },
       body: JSON.stringify({ name: name.value, libraryId: collection.value.libraryId }),
     });
-    if (current === generation) window.location.assign("/set/" + result.id);
+    if (current === generation) window.location.assign(galleryUrl(result.id));
   } catch (exception) {
     if (current === generation) failed(exception);
   }
@@ -276,7 +282,7 @@ onUnmounted(() => {
     </nav>
   </header>
   <main>
-    <p v-if="error" role="alert">{{ error }} <a v-if="!session" :href="setId ? '/set/' + setId : '/'">Войти</a></p>
+    <p v-if="error" role="alert">{{ error }} <a v-if="!session" :href="galleryUrl(setId)">Войти</a></p>
     <PinterestBoards v-if="session && tab === 'pinterest'" :key="session" />
     <section v-if="session && tab === 'gallery'">
       <h1>{{ collectionName }}</h1>

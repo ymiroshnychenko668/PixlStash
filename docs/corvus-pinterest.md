@@ -4,6 +4,8 @@ In the Corvus gallery, **Мои доски Pinterest** opens a personal source. 
 
 ## Enable the adapter
 
+The consent link opens Pinterest in the current top-level tab. The workspace passes its registered `/workspace/pixlstash` route, library and optional attempt as `returnTo` on the catalog frame. The BFF validates this against `CORVUS_PIXLSTASH_WORKSPACE_ORIGIN` and binds it to the single-use consent state. On acceptance or denial, the shell reopens the same device and attempt with the Pinterest tab selected. A standalone visit returns directly to the catalog collection.
+
 Set these variables on the PixlStash Corvus server. Keep the client secret and encryption key in server-side secret storage.
 
 | Variable | Value |

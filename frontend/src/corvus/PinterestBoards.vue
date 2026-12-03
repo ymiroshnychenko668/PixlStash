@@ -118,13 +118,15 @@ function select(item) {
 }
 
 async function connect() {
-  const current = generation;
+  const current = ++generation;
   busy.value = true;
   error.value = "";
   try {
     const params = { view };
     const match = window.location.pathname.match(/^\/set\/(\d+)\/?$/);
     if (match) params.set_id = match[1];
+    const returnTo = new URLSearchParams(location.search).get("returnTo");
+    if (returnTo) params.returnTo = returnTo;
     const result = await api("/consent", params, "POST");
     if (current !== generation) return;
     view = result.view;
@@ -168,6 +170,12 @@ function onShow() {
   void checkStatus(true);
 }
 
+function onFocus() {
+  // Clear visible boards immediately on account switches. A disconnected
+  // frame must retain its consent button when the user clicks into it.
+  void checkStatus(connected.value);
+}
+
 onMounted(() => {
   if (new URLSearchParams(location.search).get("pinterest") === "denied") {
     notice.value = "Вы отказались подключать Pinterest.";
@@ -179,7 +187,7 @@ onMounted(() => {
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pageshow", onShow);
   window.addEventListener("pagehide", clear);
-  window.addEventListener("focus", onShow);
+  window.addEventListener("focus", onFocus);
   statusTimer = setInterval(() => {
     if (!document.hidden && !busy.value) void checkStatus();
   }, 15000);
@@ -193,7 +201,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", visibility);
   window.removeEventListener("pageshow", onShow);
   window.removeEventListener("pagehide", clear);
-  window.removeEventListener("focus", onShow);
+  window.removeEventListener("focus", onFocus);
 });
 </script>
 
@@ -205,7 +213,7 @@ onBeforeUnmount(() => {
     <template v-if="enabled">
       <p v-if="!connected">Разрешите чтение ваших публичных досок, общих досок с вашим участием и их пинов.</p>
       <div class="actions">
-        <a v-if="consentUrl" :href="consentUrl" target="_blank" rel="noopener noreferrer">Продолжить в Pinterest</a>
+        <a v-if="consentUrl" :href="consentUrl" target="_top" rel="noreferrer">Продолжить в Pinterest</a>
         <button v-else-if="!connected" :disabled="busy || !view" @click="connect">Подключить Pinterest</button>
         <button v-else @click="disconnect">Отключить Pinterest</button>
         <a href="https://www.pinterest.com/settings/security" target="_blank" rel="noopener noreferrer">Настройки доступа Pinterest</a>

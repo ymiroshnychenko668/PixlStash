@@ -21,6 +21,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 
+from pixlstash.corvus.identity import workspace_return
+
 API = "https://api.pinterest.com/v5"
 SCOPES = {"boards:read", "pins:read"}
 PRIVATE = {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
@@ -55,11 +57,12 @@ class PinterestSettings:
 
 
 class Pinterest:
-    def __init__(self, path, settings, transport):
+    def __init__(self, path, settings, transport, workspace_origin=None):
         self.path = Path(path)
         self.settings = settings
         self.cipher = Fernet(settings.encryption_key)
         self.transport = transport
+        self.workspace_origin = workspace_origin
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS pinterest_consent (
@@ -118,7 +121,12 @@ class Pinterest:
         except (InvalidToken, ValueError, TypeError):
             raise HTTPException(400, "Invalid or expired Pinterest reference") from None
 
-    def start(self, identity, view, set_id):
+    def start(self, identity, view, set_id, return_to=None):
+        destination = (
+            workspace_return(return_to, self.workspace_origin)
+            if return_to is not None
+            else set_id
+        )
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -133,7 +141,7 @@ class Pinterest:
                 [
                     "consent",
                     self.marker(identity, version),
-                    set_id,
+                    destination,
                     secrets.token_hex(16),
                 ]
             )
@@ -220,7 +228,7 @@ class Pinterest:
             or pending[0] != "consent"
         ):
             raise HTTPException(400, "Invalid Pinterest consent")
-        _, view, set_id, _ = pending
+        _, view, destination, _ = pending
         row = self.check_view(identity, view, connected=False)
         digest = hashlib.sha256(state.encode()).hexdigest()
         with self.db() as db:
@@ -231,10 +239,16 @@ class Pinterest:
             ).rowcount
         if not changed:
             raise HTTPException(400, "Consent already used")
-        path = f"/set/{set_id}" if set_id is not None else "/"
+        if isinstance(destination, str):
+            result_url = (
+                workspace_return(destination, self.workspace_origin) + "#pinterest="
+            )
+        else:
+            path = f"/set/{destination}" if destination is not None else "/"
+            result_url = path + "?pinterest="
         if error or not code:
             return RedirectResponse(
-                path + "?pinterest=denied", status_code=303, headers=PRIVATE
+                result_url + "denied", status_code=303, headers=PRIVATE
             )
         tokens = self.token_request(
             {
@@ -258,7 +272,7 @@ class Pinterest:
         if not changed:
             self.revoke_remote(tokens)
             raise HTTPException(409, "Consent withdrawn")
-        return RedirectResponse(path + "?pinterest=1", status_code=303, headers=PRIVATE)
+        return RedirectResponse(result_url + "1", status_code=303, headers=PRIVATE)
 
     def disconnect(self, identity, view):
         with self.db() as db:
@@ -500,14 +514,14 @@ def pin_card(ref, item):
 
 
 def create_pinterest_router(
-    identity_dependency, db_path, settings=None, transport=None
+    identity_dependency, db_path, settings=None, transport=None, workspace_origin=None
 ):
     router = APIRouter(prefix="/api/v1/pinterest", tags=["Pinterest"])
     source = None
     try:
         settings = settings or PinterestSettings.from_env()
         if settings:
-            source = Pinterest(db_path, settings, transport)
+            source = Pinterest(db_path, settings, transport, workspace_origin)
     except (OSError, sqlite3.Error, ValueError):
         logging.getLogger(__name__).error(
             "Pinterest disabled: check adapter settings and database access"
@@ -535,11 +549,15 @@ def create_pinterest_router(
 
     @router.post("/consent")
     def consent(
+        request: Request,
         view: str,
         set_id: int | None = Query(None, ge=1),
+        returnTo: str | None = None,
         identity=Depends(identity_dependency),
     ):
-        return enabled().start(identity, view, set_id)
+        if len(request.query_params.getlist("returnTo")) > 1:
+            raise HTTPException(400, "Ambiguous workspace return")
+        return enabled().start(identity, view, set_id, returnTo)
 
     @router.get("/callback")
     def callback(

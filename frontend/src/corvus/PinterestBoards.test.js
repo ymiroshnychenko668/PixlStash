@@ -5,6 +5,7 @@ import PinterestBoards from "./PinterestBoards.vue";
 let wrapper;
 afterEach(() => {
   wrapper?.unmount();
+  history.replaceState(null, "", "/");
   vi.unstubAllGlobals();
 });
 
@@ -29,18 +30,42 @@ async function button(label) {
 }
 
 it("asks for personal consent only after an explicit action", async () => {
+  const returnTo = "https://shell.test/workspace/pixlstash?libraryId=01234567-89ab-cdef-0123-456789abcdef&attemptRef=mill-8";
+  history.replaceState(null, "", "/set/42?" + new URLSearchParams({ returnTo }));
   setup((url, options) => {
     if (url.pathname.endsWith("/status")) return response({enabled: true, connected: false, view: "a"});
     expect(url.pathname).toBe("/api/v1/pinterest/consent");
     expect(options.method).toBe("POST");
     expect(options.headers["X-Corvus-CSRF"]).toBe("1");
     expect(url.searchParams.get("view")).toBe("a");
+    expect(url.searchParams.get("returnTo")).toBe(returnTo);
+    expect(url.searchParams.get("set_id")).toBe("42");
     return response({authorizationUrl: "https://www.pinterest.com/oauth/?state=once", view: "b"});
   });
   await flushPromises();
   expect(fetch).toHaveBeenCalledTimes(1);
   await button("Подключить Pinterest");
   expect(wrapper.get('a[href^="https://www.pinterest.com/oauth/"]').text()).toBe("Продолжить в Pinterest");
+  expect(wrapper.get('a[href^="https://www.pinterest.com/oauth/"]').attributes("target")).toBe("_top");
+});
+
+it("keeps the consent link when clicking into a previously unfocused frame", async () => {
+  let finishFocus;
+  let statusReads = 0;
+  const disconnected = {enabled: true, connected: false, view: "old"};
+  setup((url) => {
+    if (url.pathname.endsWith("/status")) {
+      if (++statusReads === 1) return response(disconnected);
+      return new Promise(resolve => { finishFocus = () => resolve(response(disconnected)); });
+    }
+    return response({authorizationUrl: "https://www.pinterest.com/oauth/?state=new", view: "new"});
+  });
+  await flushPromises();
+  window.dispatchEvent(new Event("focus"));
+  await button("Подключить Pinterest");
+  finishFocus();
+  await flushPromises();
+  expect(wrapper.get('a[href^="https://www.pinterest.com/oauth/"]').attributes("target")).toBe("_top");
 });
 
 it("opens only board tickets, follows the bound bookmark and attributes the pin", async () => {
