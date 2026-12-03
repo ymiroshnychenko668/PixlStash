@@ -21,6 +21,8 @@ your own machine.
 PixlStash is first of all a desktop app. The headless server, with the full
 interface in a browser, is maintained alongside it.
 
+The Corvus fork provides a dedicated FastAPI and Vue catalog for MediaWorker device libraries. [Setup, identity and publication API](docs/corvus-catalog.md)
+
 ## The 2.0 layout
 
 The title bar switches between three workspaces:

@@ -1,0 +1,58 @@
+# Corvus device catalog
+
+The dedicated FastAPI entry point serves a Vue gallery at `/set/{id}` and a collection picker at `/`. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
+
+## Run
+
+Use the fork's Python dependencies, Node 24 and a fresh directory on a local filesystem. Build the browser bundle and register the vault once.
+
+```sh
+(cd frontend && npm ci && npm run build)
+python -m pixlstash.corvus.app --initialize --state-dir /srv/pixlstash/server --vault /srv/pixlstash/device-vault
+```
+
+Set the printed hub registration UUID as `CORVUS_PIXLSTASH_VAULT_UUID` in both services. Supply a high-entropy server-only `CORVUS_PIXLSTASH_TOKEN` to the publisher and this instance. Its operations are limited to catalog publication in this vault.
+
+| Setting | Value |
+| --- | --- |
+| `CORVUS_MEDIA_OIDC_ISSUER`, `CORVUS_MEDIA_OIDC_AUDIENCE` | Keycloak realm URL and exchanged access token audience, shared with MediaWorker |
+| `CORVUS_PIXLSTASH_CLIENT_ID`, `CORVUS_PIXLSTASH_CLIENT_SECRET` | Dedicated confidential client with code flow, PKCE S256 and standard token exchange to the MediaServer audience with scope `media:view` |
+| `CORVUS_MEDIA_USER_CLIENTS` | Comma-separated authorized host BFF client IDs. Include the PixlStash client in MediaWorker's allowlist. |
+| `CORVUS_MEDIA_URL` | Internal Worker origin, HTTPS or loopback HTTP |
+| `CORVUS_PIXLSTASH_ORIGIN` | Public HTTPS origin registered with Keycloak. Callback `/auth/callback`, back-channel logout `/auth/backchannel-logout`, post-logout redirect `/`. |
+| `CORVUS_PIXLSTASH_FRAME_ORIGINS` | Comma-separated exact trusted host origins allowed to embed the gallery |
+
+```sh
+python -m pixlstash.corvus.app --state-dir /srv/pixlstash/server --vault /srv/pixlstash/device-vault --port 9538
+```
+
+Run one process per vault. Route the browser to the restricted entry point on its own origin or through the host BFF. The BFF checks its local session, replaces incoming credentials with the short-lived exchanged user Bearer and proxies the HTML, assets and API on the expected paths. A local PixlStash browser login uses an opaque Secure, HttpOnly, SameSite=Lax cookie. State, nonce, PKCE verifier and access tokens stay in process memory. Session duration is bounded by the exchanged token lifetime (up to 15 minutes). Configure signed Keycloak back-channel logout with session IDs. Keep callback query strings out of reverse-proxy logs.
+
+User mutations require an allowed Origin and `X-Corvus-CSRF: 1`. Each catalog read or personal edit fetches `GET /v1/access/catalog` from MediaWorker with the verified user token. The response contains `libraries[{libraryId}]` and `assets[{assetId,libraryId,vaultUuid,pictureId,version}]`. An unavailable or malformed decision closes data access. Visibility requires a current grant, matching version, committed publication and device-set membership. Local owner credentials and pre-existing unmapped pictures grant no device access. Map legacy ownership explicitly through the host's trusted device registration and Worker publication.
+
+The restricted app exposes no stock admin, token creation, shared exports, MCP or unfiltered event stream. The embedded host must close its frame on logout. Pin the registered vault UUID at restore, replay Worker ACL revocations and deletion versions, then resume publication. Keep current `logout.db` and Pinterest consent state outside rollback of hub and vault snapshots. If the continuity of Pinterest state cannot be established, take the service offline, discard restored Pinterest credentials and require fresh consent before enabling the source.
+
+## Publication API
+
+Paths below start with `/api/v1`. Worker sends the vault-bound Bearer and `X-Corvus-Library-Id` on every call.
+
+| Request | Result |
+| --- | --- |
+| `POST /picture_sets` with `{name}` | Creates or renames the device set. Returns stable `picture_set.id`, `libraryId`, `vaultUuid`. |
+| `POST /pictures/import` with multipart `file` and `Idempotency-Key: <assetId>` | Accepts JPEG or PNG. Returns durable `task_id`. Each asset has its own card even for identical bytes. |
+| `GET /pictures/import/status?task_id=…` | A completed single-file result includes `picture_id` and SHA-256. Restart preserves the result. |
+| `POST /picture_sets/{id}/members` with `{picture_ids}`, `POST /pictures/{id}/tags` with `{tag}` | Stages verified device membership and a service tag. |
+| `PUT /corvus/publications/{assetId}` | Takes `{libraryId,version,state}`, optionally `tags` and `attributes[{source,key,values}]`. State `published` makes a committed member eligible for Worker-authorized reads. State `deleted` records a terminal tombstone and removes original and thumbnail. |
+
+Identical retries preserve the result. Conflicting inputs and stale versions receive 409. Pending images stay hidden. A terminal tombstone also wins if import arrives later. On opening the vault, the publisher removes abandoned files from its own object directory. Versioned updates leave personal annotations intact.
+
+The optional personal Pinterest source has its own authorization, scopes, encrypted connection state and release check. [Pinterest setup and acceptance](corvus-pinterest.md)
+
+## Checks
+
+```sh
+python -m pytest --noconftest -q tests/test_corvus_*.py
+(cd frontend && npm test -- src/corvus && npm run build)
+```
+
+The fork workflow **Corvus device catalog** runs both checks and initializes a fresh CPU vault.

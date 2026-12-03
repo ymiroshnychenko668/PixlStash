@@ -164,6 +164,7 @@ class Vault:
         scrapheap_retention_reduced_at: Optional[datetime.datetime] = None,
         db_filename: Optional[str] = None,
         ghost_retention: str = DEFAULT_GHOST_RETENTION,
+        corvus_catalog: bool = False,
     ):
         """
         Initialize a Vault instance.
@@ -192,6 +193,8 @@ class Vault:
         registered_hub = getattr(image_root, "hub", None)
         registered_library = getattr(image_root, "library", None)
         self.image_root = str(image_root)
+        if (Path(self.image_root) / ".corvus-device-vault").exists() and not corvus_catalog:
+            raise ValueError("Open this dedicated vault with pixlstash.corvus.app")
         logger.debug(f"Image root: {self.image_root}")
         assert self.image_root is not None, "image_root cannot be None"
         logger.debug(f"Using image_root: {self.image_root}")

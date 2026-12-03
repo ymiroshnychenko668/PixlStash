@@ -1,0 +1,52 @@
+name: Corvus device catalog
+on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - .github/workflows/corvus-catalog.yml
+      - 'pixlstash/**'
+      - 'tests/test_corvus_*'
+      - 'frontend/**'
+      - requirements.txt
+      - pyproject.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Build and test the Vue catalog
+        working-directory: frontend
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+          npm test -- src/corvus
+      - name: Prepare the pinned CPU runtime
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=PixlStash-desktop-2.0.4-linux-amd64.deb
+          curl -fLsS --retry 3 -o "$archive" "https://github.com/Pikselkroken/pixlstash/releases/download/v2.0.4/$archive"
+          echo "7c4753aca22f5e24e9150050954b3e1d0fe6b2782dbe0e8a46613d58869ca0b8  $archive" | sha256sum -c
+          dpkg-deb --fsys-tarfile "$archive" | tar -xf - ./opt/PixlStash/resources/python
+          python_bin="$RUNNER_TEMP/opt/PixlStash/resources/python/bin/python3"
+          "$python_bin" -m pip install 'PyJWT==2.15.1' pytest 'ruff<0.16'
+          echo "CATALOG_PYTHON=$python_bin" >> "$GITHUB_ENV"
+      - name: Check FastAPI and vault behavior
+        env:
+          PYTHONPATH: .
+          PIXLSTASH_TELEMETRY_DEV: '1'
+        run: |
+          "$CATALOG_PYTHON" -m ruff check pixlstash/corvus tests/test_corvus_*.py
+          "$CATALOG_PYTHON" -m ruff format --check pixlstash/corvus tests/test_corvus_*.py
+          "$CATALOG_PYTHON" -m pytest --noconftest -q tests/test_corvus_*.py
+          "$CATALOG_PYTHON" -m pixlstash.corvus.app --initialize --state-dir "$RUNNER_TEMP/state" --vault "$RUNNER_TEMP/device-vault"

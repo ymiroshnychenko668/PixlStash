@@ -1,0 +1,169 @@
+"""Restricted FastAPI entry point for a single MediaWorker-managed PixlStash vault."""
+
+import argparse
+from contextlib import ExitStack, contextmanager
+import fcntl
+import os
+from pathlib import Path
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from pixlstash.corvus.gallery import make_gallery_router, read_set
+from pixlstash.corvus.identity import IdentityProvider, Settings
+from pixlstash.corvus.pinterest import create_pinterest_router
+from pixlstash.corvus.publication import create_publication_router
+
+
+def create_app(vault, identity, state_dir, frontend=None):
+    settings = identity.settings
+    if settings.vault_uuid != vault.library_uuid:
+        raise ValueError(
+            "Configured publisher vault UUID differs from the hub registration"
+        )
+    frontend = frontend or Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    app = FastAPI(title="PixlStash device catalog", docs_url=None, redoc_url=None)
+    app.include_router(identity.router())
+    app.include_router(
+        create_publication_router(vault, identity.publisher), prefix="/api/v1"
+    )
+    app.include_router(make_gallery_router(vault, identity.authorize), prefix="/api/v1")
+    app.include_router(
+        create_pinterest_router(identity.user, state_dir / "pinterest.db")
+    )
+
+    @app.middleware("http")
+    async def boundary(request: Request, call_next):
+        path = request.url.path
+        try:
+            # Authenticate before FastAPI's multipart spooler receives a file.
+            if (
+                path.rstrip("/") == "/api/v1/pictures/import"
+                or request.headers.get("X-Corvus-Library-Id") is not None
+            ):
+                identity.publisher(request)
+            elif (
+                request.method not in {"GET", "HEAD", "OPTIONS"}
+                and path != "/auth/backchannel-logout"
+            ):
+                if (
+                    request.headers.get("origin")
+                    not in (settings.origin, *settings.parents)
+                    or request.headers.get("x-corvus-csrf") != "1"
+                ):
+                    raise HTTPException(403, "Invalid request origin or CSRF header")
+            response = await call_next(request)
+        except HTTPException as error:
+            response = JSONResponse(
+                {"detail": error.detail}, status_code=error.status_code
+            )
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' https://*.pinimg.com; style-src 'self' 'unsafe-inline'; "
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'self' "
+            + " ".join(settings.parents)
+        )
+        return response
+
+    @app.get("/")
+    @app.get("/set/{set_id:int}")
+    def gallery(request: Request, set_id: int | None = None):
+        try:
+            access = identity.authorize(request)
+        except HTTPException as error:
+            if error.status_code == 401 and not request.headers.get("Authorization"):
+                return RedirectResponse(
+                    "/auth/login?" + urlencode({"return_to": request.url.path}), 303
+                )
+            raise
+        if set_id is not None:
+            read_set(vault, access, set_id)
+        html = frontend / "corvus.html"
+        if not html.is_file():
+            raise HTTPException(503, "Build the PixlStash frontend")
+        return FileResponse(html, media_type="text/html")
+
+    if (frontend / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=frontend / "assets"))
+    return app
+
+
+@contextmanager
+def open_device_vault(state_dir, root, expected_uuid=None):
+    from pixlstash.hub.bootstrap import bootstrap_hub, registered_vault_path
+    from pixlstash.vault import Vault
+
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if state_dir == root or state_dir.is_relative_to(root):
+        raise ValueError("Keep server state outside the vault")
+    with ExitStack() as stack:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        hub = bootstrap_hub(str(root), str(state_dir / "hub.db"))
+        stack.callback(hub.hub.close)
+        stack.callback(hub.engine.close)
+        if Path(hub.library.path).resolve() != root or (
+            expected_uuid is not None and hub.library.uuid != expected_uuid
+        ):
+            raise ValueError(
+                "The active hub registration does not match the configured device vault"
+            )
+        (root / ".corvus-device-vault").touch(mode=0o600, exist_ok=True)
+        vault = Vault(
+            registered_vault_path(hub.hub, hub.library, hub),
+            disable_background_workers=True,
+            daily_snapshots_enabled=False,
+            force_cpu=True,
+            corvus_catalog=True,
+        )
+        stack.callback(vault.close)
+        yield vault
+
+
+def main():
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-dir", required=True, type=Path)
+    parser.add_argument("--vault", required=True, type=Path)
+    parser.add_argument(
+        "--initialize",
+        action="store_true",
+        help="Register the dedicated vault, print its UUID and exit",
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=9537)
+    args = parser.parse_args()
+    os.umask(0o077)
+    settings = None if args.initialize else Settings.from_env()
+    state_dir, root = args.state_dir.resolve(), args.vault.resolve()
+    if (
+        args.initialize
+        and root.exists()
+        and any(root.iterdir())
+        and not (root / ".corvus-device-vault").exists()
+    ):
+        parser.error("Initialize an empty dedicated vault")
+    if not args.initialize and not (root / ".corvus-device-vault").is_file():
+        parser.error("Initialize the dedicated vault first")
+    with open_device_vault(
+        state_dir, root, settings.vault_uuid if settings else None
+    ) as vault:
+        if args.initialize:
+            print(vault.library_uuid)
+            return
+        app = create_app(
+            vault, IdentityProvider(settings, state_dir / "logout.db"), state_dir
+        )
+        # OAuth callbacks contain one-time credentials in the query string.
+        uvicorn.run(app, host=args.host, port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

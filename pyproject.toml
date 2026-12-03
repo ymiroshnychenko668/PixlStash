@@ -56,6 +56,7 @@ dependencies = [
     "python-multipart>=0.0.22",
     "onnxruntime>=1.24.3",
     "requests>=2.32.5",
+    "httpx>=0.28.1",
     "accelerate~=1.15",
     "transformers~=5.12",
     "bitsandbytes>=0.44.0",
@@ -69,6 +70,7 @@ dependencies = [
     "sqlmodel>=0.0.45",  # UTCDateTime: every datetime column reads and writes aware UTC
     "alembic>=1.18.4",
     "cryptography>=50.0.0",
+    "PyJWT>=2.13,<3",
     "passlib>=1.7.4",
     "bcrypt>=3.2.2,<4.0.0",
     "nvidia-ml-py>=13.590.48",
@@ -96,9 +98,6 @@ test = [
     # teardown aborts under multiple workers).
     "pytest-xdist",
     "psutil",
-    # Required by starlette's TestClient, which the suite uses everywhere.
-    # Not a runtime need: nothing under pixlstash/ imports httpx.
-    "httpx>=0.28.1"
 ]
 dev = [
     # Pinned < 0.16: ruff 0.16 greatly expanded its default rule set (UP045,
