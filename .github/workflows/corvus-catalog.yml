@@ -4,6 +4,7 @@ on:
     branches: [main, 'codex/**']
     paths:
       - .github/workflows/corvus-catalog.yml
+      - .github/workflows/ci.yml
       - 'pixlstash/**'
       - 'tests/test_corvus_*'
       - 'frontend/**'
