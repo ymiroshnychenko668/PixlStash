@@ -284,3 +284,66 @@ def test_workspace_rejects_untrusted_and_ambiguous_returns(device):
         [("returnTo", base + "?libraryId=" + uid), ("returnTo", "/")],
     ):
         assert client.get("auth/login", params=params).status_code == 400
+
+
+def test_catalog_updates_recheck_only_the_connected_users_decision(device, monkeypatch):
+    from threading import Event
+    from starlette.websockets import WebSocketDisconnect
+    from pixlstash.corvus import updates
+
+    client, oidc, signed, _ = device
+    monkeypatch.setattr(updates, "CHECK_INTERVAL", 0.03)
+    url = "wss://catalog.example/ws/updates"
+    origin = {"Origin": oidc.settings.origin}
+    actors = {}
+    for subject in ["alice", "bob"]:
+        token = signed(sub=subject, sid=subject)
+        actor = oidc.access(token)
+        actors["Bearer " + token] = subject
+        oidc.sessions["cookie-" + subject] = (actor.expires, actor)
+
+    version = 1
+    bob_checked = Event()
+
+    def decision(method, url, headers):
+        subject = actors[headers["Authorization"]]
+        if subject == "bob" and version == 2:
+            bob_checked.set()
+        return {
+            "libraries": [{"libraryId": subject}],
+            "assets": [
+                {
+                    "assetId": "picture",
+                    "vaultUuid": "vault",
+                    "libraryId": "alice",
+                    "pictureId": 9,
+                    "version": version,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(auth, "remote", decision)
+    notice = {"type": "catalog.invalidate"}
+
+    def headers(subject):
+        return {**origin, "Cookie": auth.COOKIE + "=cookie-" + subject}
+
+    with client.websocket_connect(url, headers=headers("alice")) as alice:
+        with client.websocket_connect(url, headers=headers("bob")) as bob:
+            assert alice.receive_json() == bob.receive_json() == notice
+            version = 2
+            assert alice.receive_json() == notice
+            assert bob_checked.wait(3)
+            oidc.end_session("bob")
+            denied = bob.receive()
+            assert denied["type"] == "websocket.close" and denied["code"] == 1008
+            oidc.end_session("alice")
+            assert alice.receive()["code"] == 1008
+    for invalid in (
+        origin,
+        {**headers("alice"), "Origin": "https://foreign.example"},
+        {**headers("alice"), "Authorization": "Bearer " + signed()},
+    ):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect(url, headers=invalid):
+                pytest.fail("Untrusted socket admitted")

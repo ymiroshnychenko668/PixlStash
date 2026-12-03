@@ -57,3 +57,5 @@ python -m pytest -q tests/test_corvus_*.py
 ```
 
 The fork workflow **Corvus device catalog** runs both checks and initializes a fresh CPU vault.
+
+The device gallery opens `/ws/updates` on its own origin with the catalog session cookie. The first message and subsequent changes to that user's Worker decision emit `{"type":"catalog.invalidate"}`. The gallery clears its cached view and reloads from the authorized REST endpoints. The server rechecks the session and scoped decision every five seconds. Access denial, expiry or a failed decision closes the connection. The browser clears the view on disconnection and reconnects through its session check.

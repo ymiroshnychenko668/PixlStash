@@ -24,6 +24,7 @@ const collectionName = computed(() => collection.value?.name ?? "Все устр
 let generation = 0;
 let request = 0;
 let timer;
+let updates;
 
 async function json(path, options) {
   const response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options });
@@ -39,6 +40,11 @@ async function json(path, options) {
 function clear() {
   generation++;
   request++;
+  if (updates) {
+    const socket = updates;
+    updates = undefined;
+    socket.close();
+  }
   session.value = null;
   sets.value = [];
   page.value = null;
@@ -91,25 +97,67 @@ function keyOf(actor) {
   return JSON.stringify([actor.iss, actor.sub, actor.sid]);
 }
 
-async function refreshSession() {
-  if (document.hidden) return;
-  let current = generation;
+async function refreshCatalog() {
+  const snapshot = ++generation;
+  request++;
+  sets.value = [];
+  page.value = null;
+  editing.value = null;
+  draft.value = "";
   try {
-    const actor = await json("/api/v1/session");
-    if (current !== generation || keyOf(actor) === session.value) return;
-    clear();
-    current = generation;
-    session.value = keyOf(actor);
     const [collections, pinterest] = await Promise.all([
       json("/api/v1/picture_sets"),
-      // The optional source can be unavailable while the device catalog works.
       json("/api/v1/pinterest/status").catch(() => ({ enabled: false })),
     ]);
-    if (generation !== current) return;
+    if (generation !== snapshot) return;
     sets.value = collections;
     enabledPinterest.value = pinterest.enabled;
-    tab.value = pinterest.enabled && new URLSearchParams(location.search).has("pinterest") ? "pinterest" : "gallery";
+    if (!pinterest.enabled) tab.value = "gallery";
+    else if (new URLSearchParams(location.search).has("pinterest")) tab.value = "pinterest";
     await loadPage();
+  } catch (exception) {
+    if (generation === snapshot) {
+      clear();
+      failed(exception);
+    }
+  }
+}
+
+function subscribe() {
+  if (!window.WebSocket) return;
+  const url = new URL("/ws/updates", location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(url);
+  updates = socket;
+  let received = false;
+  socket.onmessage = event => {
+    if (updates !== socket || JSON.parse(event.data).type !== "catalog.invalidate") return;
+    received = true;
+    refreshCatalog();
+  };
+  socket.onclose = () => {
+    if (updates !== socket) return;
+    updates = undefined;
+    if (received) {
+      clear();
+      error.value = "Связь с каталогом прервана.";
+    }
+  };
+}
+
+async function refreshSession() {
+  if (document.hidden) return;
+  const current = generation;
+  try {
+    const actor = await json("/api/v1/session");
+    if (current !== generation) return;
+    const key = keyOf(actor);
+    if (key !== session.value) {
+      clear();
+      session.value = key;
+    } else if (updates) return;
+    subscribe();
+    await refreshCatalog();
   } catch (exception) {
     if (document.hidden || generation !== current) return;
     clear();

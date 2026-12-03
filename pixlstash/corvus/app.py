@@ -22,6 +22,7 @@ from pixlstash.corvus.gallery import make_gallery_router, read_set
 from pixlstash.corvus.identity import IdentityProvider, Settings
 from pixlstash.corvus.pinterest import create_pinterest_router
 from pixlstash.corvus.publication import create_publication_router
+from pixlstash.corvus.updates import register_updates
 
 
 def create_app(vault, identity, state_dir, frontend=None):
@@ -33,6 +34,7 @@ def create_app(vault, identity, state_dir, frontend=None):
     frontend = frontend or Path(__file__).resolve().parents[1] / "frontend" / "dist"
     app = FastAPI(title="PixlStash device catalog", docs_url=None, redoc_url=None)
     app.include_router(identity.router())
+    register_updates(app, identity)
     app.include_router(
         create_publication_router(vault, identity.publisher), prefix="/api/v1"
     )
