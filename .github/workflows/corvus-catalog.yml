@@ -16,6 +16,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PIXLSTASH_TELEMETRY_DEV: '1'
+
 jobs:
   catalog:
     runs-on: ubuntu-24.04
@@ -46,12 +49,13 @@ jobs:
       - name: Check FastAPI and vault behavior
         env:
           PYTHONPATH: .
-          PIXLSTASH_TELEMETRY_DEV: '1'
         run: |
           "$CATALOG_PYTHON" -m ruff check pixlstash/corvus pixlstash/vault.py tests/test_corvus_*.py
           "$CATALOG_PYTHON" -m ruff format --check pixlstash/corvus pixlstash/vault.py tests/test_corvus_*.py
           "$CATALOG_PYTHON" -m pytest -q tests/test_corvus_*.py
           "$CATALOG_PYTHON" -m pytest -q \
+            tests/test_ci_shards.py::test_every_test_file_is_classified \
+            'tests/test_install_type_buckets.py::test_every_workflow_declares_itself_dev[corvus-catalog.yml]' \
             tests/test_architecture_guardrails.py::test_dockerfiles_install_every_runtime_dependency \
             tests/test_architecture_guardrails.py::test_requirements_pins_satisfy_pyproject_specifiers
           "$CATALOG_PYTHON" -m pixlstash.corvus.app --initialize --state-dir "$RUNNER_TEMP/state" --vault "$RUNNER_TEMP/device-vault"
