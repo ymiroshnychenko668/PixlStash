@@ -102,6 +102,10 @@ def _inspect_image(file):
 
 
 def _fsync_directory(path):
+    # Windows flushes the writable file handles above and does not support
+    # fsync on an open directory (same convention as vault backup/restore).
+    if os.name == "nt":
+        return
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)

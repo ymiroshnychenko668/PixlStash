@@ -2,9 +2,9 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
-import fcntl
 import os
 from pathlib import Path
+import sqlite3
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
@@ -102,9 +102,11 @@ def open_device_vault(state_dir, root, expected_uuid=None):
     if state_dir == root or state_dir.is_relative_to(root):
         raise ValueError("Keep server state outside the vault")
     with ExitStack() as stack:
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-        stack.callback(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Hold a separate SQLite writer lock for the lifespan of the process.
+        # The vault DB itself remains available to the gallery and publisher.
+        writer = sqlite3.connect(root / ".corvus-writer.lock", timeout=0)
+        stack.callback(writer.close)
+        writer.execute("BEGIN EXCLUSIVE")
         hub = bootstrap_hub(str(root), str(state_dir / "hub.db"))
         stack.callback(hub.hub.close)
         stack.callback(hub.engine.close)
@@ -146,7 +148,7 @@ def main():
     if (
         args.initialize
         and root.exists()
-        and any(root.iterdir())
+        and any(path.name != ".corvus-writer.lock" for path in root.iterdir())
         and not (root / ".corvus-device-vault").exists()
     ):
         parser.error("Initialize an empty dedicated vault")
