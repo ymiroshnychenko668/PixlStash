@@ -169,6 +169,31 @@ def test_vault_boundary_and_worker_decision(device, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("credential", ["cookie", "bearer"])
+@pytest.mark.parametrize("change", ["logout", "expiry"])
+def test_catalog_rechecks_session_when_worker_answers(
+    device, monkeypatch, credential, change
+):
+    client, oidc, signed, _ = device
+    token = signed()
+    actor = oidc.access(token)
+    if credential == "cookie":
+        oidc.sessions["handle"] = (actor.expires, actor)
+        headers = {"Cookie": auth.COOKIE + "=handle"}
+    else:
+        headers = {"Authorization": "Bearer " + token}
+
+    def decision(*args, **kwargs):
+        if change == "logout":
+            oidc.end_session(actor.sid)
+        else:
+            monkeypatch.setattr(auth.time, "time", lambda: actor.expires)
+        return {"libraries": [{"libraryId": "one"}], "assets": []}
+
+    monkeypatch.setattr(auth, "remote", decision)
+    assert client.get("/api/v1/picture_sets", headers=headers).status_code == 401
+
+
 @pytest.mark.parametrize(
     "return_to",
     [

@@ -254,23 +254,25 @@ class IdentityProvider:
 
     def user(self, request: Request):
         authorization = request.headers.get("Authorization")
+        actor = None
         if authorization is not None:
             scheme, _, token = authorization.partition(" ")
             if scheme.lower() != "bearer":
                 raise HTTPException(401)
             actor = self.access(token)
-        else:
-            with self.lock:
-                self.prune()
-                session = self.sessions.get(request.cookies.get(COOKIE))
-            if session is None:
-                raise HTTPException(401)
-            actor = session[1]
+        return self.check_session(request, actor)
+
+    def check_session(self, request, actor):
         with self.lock:
             self.prune()
-            if actor.sid in self.revoked:
+            if "authorization" not in request.headers:
+                session = self.sessions.get(request.cookies.get(COOKIE))
+                if session is None or (actor is not None and session[1] != actor):
+                    raise HTTPException(401)
+                actor = session[1]
+            if actor.expires <= time.time() or actor.sid in self.revoked:
                 raise HTTPException(401)
-        return actor
+            return actor
 
     def authorize(self, request: Request):
         user = self.user(request)
@@ -289,6 +291,8 @@ class IdentityProvider:
             for a in decision.assets
             if a.vaultUuid == self.settings.vault_uuid and a.libraryId in libraries
         )
+        # Logout or account switching can finish while the Worker is answering.
+        self.check_session(request, user)
         return Scope(user.iss, user.sub, user.sid, libraries, assets)
 
     def publisher(self, request: Request):
