@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 import base64
 import hashlib
+import sqlite3
 import time
 
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -59,7 +60,10 @@ def device(tmp_path, monkeypatch):
     db = VaultDatabase(str(tmp_path / "vault.db"))
     vault = SimpleNamespace(db=db, image_root=tmp_path, library_uuid="vault")
     try:
-        app = create_app(vault, oidc, tmp_path)
+        frontend = tmp_path / "frontend"
+        frontend.mkdir()
+        (frontend / "corvus.html").write_text("<main>Gallery</main>")
+        app = create_app(vault, oidc, tmp_path, frontend)
         with TestClient(
             app, base_url=settings.origin, follow_redirects=False
         ) as client:
@@ -169,6 +173,139 @@ def test_vault_boundary_and_worker_decision(device, monkeypatch):
     )
 
 
+def test_restored_collection_requires_current_owner_and_workspace_library(
+    device, monkeypatch, tmp_path
+):
+    from tests.test_corvus_gallery import publish
+    from tests.test_corvus_publication import provision
+
+    client, oidc, signed, _ = device
+    lib_a = "01234567-89ab-cdef-0123-456789abcdef"
+    lib_b = "01234567-89ab-cdef-0123-456789abcde0"
+    with TestClient(
+        client.app,
+        base_url=oidc.settings.origin + "/api/v1/",
+        headers={"Authorization": "Bearer publisher"},
+    ) as publisher:
+        set_a = provision(publisher, lib_a)
+        set_b = provision(publisher, lib_b)
+        photo = publish(publisher, lib_b, "sample", set_b, tags=["foreign"])
+
+    libraries = [lib_a, lib_b]
+    monkeypatch.setattr(
+        auth,
+        "remote",
+        lambda *a, **kw: {
+            "libraries": [{"libraryId": library} for library in libraries],
+            "assets": [
+                {
+                    "assetId": "sample",
+                    "libraryId": lib_b,
+                    "vaultUuid": "vault",
+                    "pictureId": photo,
+                    "version": 1,
+                }
+            ],
+        },
+    )
+    alice = {"Authorization": "Bearer " + signed(sub="alice")}
+    bob = {"Authorization": "Bearer " + signed(sub="bob")}
+    edit = {**alice, "Origin": oidc.settings.origin, "X-Corvus-CSRF": "1"}
+    scope_a, scope_b = {"workspaceLibraryId": lib_a}, {"workspaceLibraryId": lib_b}
+    # The next SQLite rowid cannot be represented exactly by a JS Number.
+    with sqlite3.connect(tmp_path / "vault.db") as db:
+        db.execute(
+            "INSERT INTO pictureset(id,name,locked) VALUES (?, 'Padding', 0)", (2**53,)
+        )
+    created = client.post(
+        "/api/v1/corvus/collections",
+        headers=edit,
+        json={"libraryId": lib_a, "name": "Private"},
+        params=scope_a,
+    ).json()
+    personal = created["id"]
+    assert personal == 9007199254740993
+    assert created["setId"] == str(personal)
+    doc = f"/set/{personal}"
+
+    def read(path, actor, params):
+        return client.request("GET", path, headers=actor, params=params)
+
+    for path, query in [
+        (doc, {}),
+        (f"/api/v1/picture_sets/{personal}", {}),
+        ("/api/v1/pictures", {"set_id": personal}),
+    ]:
+        assert read(path, alice, query).status_code == 200
+        assert read(path, alice, {**query, **scope_a}).status_code == 200
+        assert read(path, alice, {**query, **scope_b}).status_code == 404
+        assert read(path, bob, {**query, **scope_a}).status_code == 404
+    sets = client.get("/api/v1/picture_sets", headers=alice, params=scope_a).json()
+    assert {s["id"] for s in sets} == {set_a, personal}
+    assert created in sets
+    set_url = f"/api/v1/picture_sets/{personal}"
+    assert read(set_url, alice, scope_a).json() == created
+    assert "setId" not in read(set_url, alice, {}).json()
+    overflow = 2**63
+    assert read(f"/set/{overflow}", alice, scope_a).status_code == 404
+    assert (
+        read("/api/v1/pictures", alice, {**scope_a, "set_id": overflow}).status_code
+        == 404
+    )
+    rows = client.get("/api/v1/pictures", headers=alice, params=scope_a).json()
+    assert rows["items"] == rows["tagFacets"] == [] and rows["total"] == 0
+    assert (
+        client.get("/api/v1/pictures", headers=alice, params=scope_b).json()["total"]
+        == 1
+    )
+    for suffix in ("", "/original", "/thumbnail"):
+        assert (
+            client.get(
+                f"/api/v1/pictures/{photo}{suffix}", headers=alice, params=scope_a
+            ).status_code
+            == 404
+        )
+    assert (
+        client.put(
+            f"/api/v1/pictures/{photo}/tags",
+            json={"tags": []},
+            headers=edit,
+            params=scope_a,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/corvus/collections",
+            json={"libraryId": lib_b, "name": "Wrong"},
+            headers=edit,
+            params=scope_a,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/corvus/collections/{personal}/members/{photo}",
+            headers=edit,
+            params=scope_b,
+        ).status_code
+        == 404
+    )
+    for invalid in (
+        {"workspaceLibraryId": ""},
+        {"workspaceLibraryId": "x"},
+        [("workspaceLibraryId", lib_b), ("workspaceLibraryId", lib_a)],
+    ):
+        assert read(doc, alice, invalid).status_code == 404
+    assert (
+        client.get("/api/v1/session", headers=alice).json()["workspaceOrigin"]
+        == oidc.settings.workspace_origin
+    )
+    libraries.remove(lib_a)
+    assert read(doc, alice, scope_a).status_code == 404
+    assert client.get("/", params=scope_a, headers=alice).status_code == 404
+
+
 @pytest.mark.parametrize("credential", ["cookie", "bearer"])
 @pytest.mark.parametrize("change", ["logout", "expiry"])
 def test_catalog_rechecks_session_when_worker_answers(
@@ -198,6 +335,7 @@ def test_catalog_rechecks_session_when_worker_answers(
     "return_to",
     [
         {"return_to": "/set/2"},
+        {"return_to": "/set/2?workspaceLibraryId=01234567-89ab-cdef-0123-456789abcdef"},
         {
             "returnTo": "https://host.example/workspace/pixlstash?libraryId=01234567-89ab-cdef-0123-456789abcdef&attemptRef=mill-17"
         },
@@ -270,7 +408,11 @@ def test_pkce_login_logout_and_replay(device, monkeypatch, return_to):
 
 def test_unsigned_catalog_iframe_requests_top_level_login(device):
     client, oidc, *_ = device
-    for path in ("/", "/set/24"):
+    for path in (
+        "/",
+        "/set/24",
+        "/set/24?workspaceLibraryId=01234567-89ab-cdef-0123-456789abcdef",
+    ):
         page = client.request("GET", path, headers={"Sec-Fetch-Dest": "iframe"})
         assert page.status_code == 401
         assert "location" not in page.headers

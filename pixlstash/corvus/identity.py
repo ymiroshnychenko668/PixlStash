@@ -22,6 +22,7 @@ COOKIE = "__Host-pixlstash-session"
 LOGIN_COOKIE = "__Host-pixlstash-login"
 ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
 LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
+LIBRARY_UUID = r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
 
 
 def endpoint(url, *, origin=False):
@@ -97,6 +98,15 @@ class Settings:
         )
 
 
+def workspace_library(request):
+    values = request.query_params.getlist("workspaceLibraryId")
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(LIBRARY_UUID, values[0]):
+        raise HTTPException(404, "Library not found")
+    return values[0]
+
+
 def workspace_return(target, origin):
     route = "/workspace/pixlstash"
     if not origin or not target.startswith(origin + route + "?") or "#" in target:
@@ -116,9 +126,7 @@ def workspace_return(target, origin):
     if (
         len(values) != len(pairs)
         or values.keys() - {"libraryId", "attemptRef"}
-        or not re.fullmatch(
-            r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", library
-        )
+        or not re.fullmatch(LIBRARY_UUID, library)
         or (
             "attemptRef" in values
             and (not attempt or len(attempt) > 512 or not attempt.isprintable())
@@ -286,6 +294,11 @@ class IdentityProvider:
         except ValueError:
             raise HTTPException(503, "Invalid catalog decision") from None
         libraries = frozenset(row.libraryId for row in decision.libraries)
+        library = workspace_library(request)
+        if library is not None:
+            if library not in libraries:
+                raise HTTPException(404, "Library not found")
+            libraries = frozenset({library})
         assets = tuple(
             (a.assetId, a.libraryId, a.pictureId, a.version)
             for a in decision.assets
@@ -324,7 +337,10 @@ class IdentityProvider:
                 if "return_to" in request.query_params:
                     raise HTTPException(400, "Ambiguous return target")
                 return_to = workspace_return(returnTo, self.settings.workspace_origin)
-            elif not re.fullmatch(r"/(?:set/[1-9][0-9]*)?", return_to):
+            elif not re.fullmatch(
+                rf"/(?:set/[1-9][0-9]*)?(?:\?workspaceLibraryId={LIBRARY_UUID})?",
+                return_to,
+            ):
                 raise HTTPException(400, "Invalid return path")
             state, browser, nonce, verifier = (
                 secrets.token_urlsafe(32) for _ in range(4)
@@ -433,7 +449,10 @@ class IdentityProvider:
         @router.get("/api/v1/session")
         def session(request: Request):
             actor = self.user(request)
-            return {"iss": actor.iss, "sub": actor.sub, "sid": actor.sid}
+            result = {"iss": actor.iss, "sub": actor.sub, "sid": actor.sid}
+            if self.settings.workspace_origin:
+                result["workspaceOrigin"] = self.settings.workspace_origin
+            return result
 
         @router.post("/auth/logout")
         def logout(request: Request):

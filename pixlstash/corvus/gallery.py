@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -115,6 +115,8 @@ def _card(row):
 
 
 def _set(conn, params):
+    if not 1 <= params["set_id"] <= 2**63 - 1:
+        raise HTTPException(404, "Collection not found")
     row = (
         conn.exec_driver_sql(_SETS + " AND s.id = :set_id", params)
         .mappings()
@@ -129,6 +131,12 @@ def read_set(vault, access, set_id):
     return vault.db.run_immediate_read_task(
         lambda session: _set(session.connection(), _scope(access, set_id=set_id))
     )
+
+
+def _collection_response(request, row):
+    if "workspaceLibraryId" in request.query_params:
+        return {**row, "setId": str(row["id"])}
+    return row
 
 
 def _personal_collection(conn, access, set_id):
@@ -155,21 +163,23 @@ def make_gallery_router(vault, authorize):
     router = APIRouter()
 
     @router.get("/picture_sets")
-    def list_sets(access=Depends(authorize)):
+    def list_sets(request: Request, access=Depends(authorize)):
         def read(session):
             rows = session.connection().exec_driver_sql(
                 _SETS + " ORDER BY s.name, s.id", _scope(access)
             )
-            return list(rows.mappings())
+            return [_collection_response(request, row) for row in rows.mappings()]
 
         return vault.db.run_immediate_read_task(read)
 
     @router.get("/picture_sets/{set_id}")
-    def get_set(set_id: int, access=Depends(authorize)):
-        return read_set(vault, access, set_id)
+    def get_set(set_id: int, request: Request, access=Depends(authorize)):
+        return _collection_response(request, read_set(vault, access, set_id))
 
     @router.post("/corvus/collections", status_code=201)
-    def create_collection(body: PersonalCollection, access=Depends(authorize)):
+    def create_collection(
+        body: PersonalCollection, request: Request, access=Depends(authorize)
+    ):
         if body.libraryId not in access.library_ids:
             raise HTTPException(404, "Library not found")
 
@@ -191,7 +201,7 @@ def make_gallery_router(vault, authorize):
             session.commit()
             return item
 
-        return vault.db.run_task(create)
+        return _collection_response(request, vault.db.run_task(create))
 
     def membership(set_id, picture_id, access, *, add):
         def change(session):

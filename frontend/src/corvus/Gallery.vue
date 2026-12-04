@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import PinterestBoards from "./PinterestBoards.vue";
 
 const setId = window.location.pathname.match(/^\/set\/(\d+)\/?$/)?.[1];
+const workspaceLibraryId = new URLSearchParams(location.search).get("workspaceLibraryId");
 const session = ref(null);
 const sets = ref([]);
 const page = ref(null);
@@ -19,12 +20,33 @@ const saving = ref(false);
 const busy = ref(false);
 const name = ref("");
 const pageSize = 24;
-const collection = computed(() => sets.value.find((s) => String(s.id) === setId));
-const collectionName = computed(() => collection.value?.name ?? "Все устройства");
+const collectionId = (s) => s.setId ?? String(s.id);
+const collection = computed(() => sets.value.find((s) => collectionId(s) === setId));
+const allPictures = workspaceLibraryId ? "Вся библиотека" : "Все устройства";
+const collectionName = computed(() => collection.value?.name ?? allPictures);
 let generation = 0;
 let request = 0;
 let timer;
 let updates;
+let workspaceOrigin;
+let reportedSet;
+
+function catalogPath(path) {
+  if (!workspaceLibraryId) return path;
+  const url = new URL(path, location.origin);
+  url.searchParams.set("workspaceLibraryId", workspaceLibraryId);
+  return url.pathname + url.search;
+}
+
+function reportCollection() {
+  if (!workspaceOrigin || !workspaceLibraryId || window.parent === window) return;
+  const current = setId ? collection.value : sets.value.find((s) => !s.personal && s.libraryId === workspaceLibraryId);
+  if (!current || current.libraryId !== workspaceLibraryId) return;
+  const selected = current.personal ? setId : null;
+  if (selected === reportedSet) return;
+  window.parent.postMessage({ type: "pixlstash.collection", libraryId: current.libraryId, setId: selected }, workspaceOrigin);
+  reportedSet = selected;
+}
 
 async function json(path, options) {
   const response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options });
@@ -46,6 +68,8 @@ function clear() {
     socket.close();
   }
   session.value = null;
+  workspaceOrigin = undefined;
+  reportedSet = undefined;
   sets.value = [];
   page.value = null;
   enabledPinterest.value = false;
@@ -84,8 +108,11 @@ async function loadPage(reset = false) {
     if (attribute.value) {
       for (const key of ["source", "key", "value"]) params.set(key, attribute.value[key]);
     }
-    const result = await json(`/api/v1/pictures?${params}`);
-    if (current === request) page.value = result;
+    const result = await json(catalogPath(`/api/v1/pictures?${params}`));
+    if (current === request) {
+      page.value = result;
+      reportCollection();
+    }
   } catch (exception) {
     if (current === request) failed(exception);
   } finally {
@@ -106,7 +133,7 @@ async function refreshCatalog() {
   draft.value = "";
   try {
     const [collections, pinterest] = await Promise.all([
-      json("/api/v1/picture_sets"),
+      json(catalogPath("/api/v1/picture_sets")),
       json("/api/v1/pinterest/status").catch(() => ({ enabled: false })),
     ]);
     if (generation !== snapshot) return;
@@ -125,7 +152,7 @@ async function refreshCatalog() {
 
 function subscribe() {
   if (!window.WebSocket) return;
-  const url = new URL("/ws/updates", location.href);
+  const url = new URL(catalogPath("/ws/updates"), location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(url);
   updates = socket;
@@ -155,6 +182,7 @@ async function refreshSession() {
     if (key !== session.value) {
       clear();
       session.value = key;
+      workspaceOrigin = actor.workspaceOrigin;
     } else if (updates) return;
     subscribe();
     await refreshCatalog();
@@ -166,7 +194,7 @@ async function refreshSession() {
 }
 
 function galleryUrl(id) {
-  const url = new URL(id ? "/set/" + id : "/", location.origin);
+  const url = new URL(catalogPath(id ? "/set/" + id : "/"), location.origin);
   const returnTo = new URLSearchParams(location.search).get("returnTo");
   if (returnTo) url.searchParams.set("returnTo", returnTo);
   return url.href;
@@ -210,12 +238,12 @@ function filterAttribute(facet) {
 async function createCollection() {
   const current = generation;
   try {
-    const result = await json("/api/v1/corvus/collections", {
+    const result = await json(catalogPath("/api/v1/corvus/collections"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Corvus-CSRF": "1" },
       body: JSON.stringify({ name: name.value, libraryId: collection.value.libraryId }),
     });
-    if (current === generation) window.location.assign(galleryUrl(result.id));
+    if (current === generation) window.location.assign(galleryUrl(collectionId(result)));
   } catch (exception) {
     if (current === generation) failed(exception);
   }
@@ -225,7 +253,7 @@ async function changeMember(item, targetId, method) {
   if (!targetId) return;
   const current = request;
   try {
-    await json(`/api/v1/corvus/collections/${targetId}/members/${item.id}`, {
+    await json(catalogPath(`/api/v1/corvus/collections/${targetId}/members/${item.id}`), {
       method, headers: { "X-Corvus-CSRF": "1" },
     });
     if (current === request) await loadPage();
@@ -243,7 +271,7 @@ async function saveTags() {
   const current = request;
   saving.value = true;
   try {
-    await json(`/api/v1/pictures/${editing.value}/tags`, {
+    await json(catalogPath(`/api/v1/pictures/${editing.value}/tags`), {
       method: "PUT",
       headers: { "Content-Type": "application/json", "X-Corvus-CSRF": "1" },
       body: JSON.stringify({ tags: draft.value.split("\n").map((t) => t.trim()).filter(Boolean) }),
@@ -288,8 +316,8 @@ onUnmounted(() => {
       <h1>{{ collectionName }}</h1>
       <label>Подборка
         <select :value="setId ?? ''" @change="chooseSet">
-          <option value="">Все устройства</option>
-          <option v-for="s in sets" :key="s.id" :value="s.id">{{ s.name }} · {{ s.personal ? 'моя подборка' : s.id }}</option>
+          <option value="">{{ allPictures }}</option>
+          <option v-for="s in sets" :key="collectionId(s)" :value="collectionId(s)">{{ s.name }} · {{ s.personal ? 'моя подборка' : collectionId(s) }}</option>
         </select>
       </label>
       <details v-if="collection">
@@ -316,8 +344,8 @@ onUnmounted(() => {
         </div>
         <div class="grid">
           <article v-for="item in page.items" :key="item.id">
-            <a :href="'/api/v1/pictures/' + item.id + '/original'">
-              <img :src="'/api/v1/pictures/' + item.id + '/thumbnail'" loading="lazy" :alt="item.title" />
+            <a :href="catalogPath('/api/v1/pictures/' + item.id + '/original')">
+              <img :src="catalogPath('/api/v1/pictures/' + item.id + '/thumbnail')" loading="lazy" :alt="item.title" />
               {{ item.title }}
             </a>
             <p v-if="item.serviceTags.length">{{ item.serviceTags.join(' · ') }}</p>
@@ -328,11 +356,11 @@ onUnmounted(() => {
               <button type="button" @click="editing = null">Отмена</button>
             </form>
             <button v-else @click="editTags(item)">Изменить мои теги</button>
-            <label v-if="sets.some((s) => s.personal && s.libraryId === item.libraryId && s.id !== collection?.id)">
+            <label v-if="sets.some((s) => s.personal && s.libraryId === item.libraryId && collectionId(s) !== setId)">
               Добавить в мою подборку
               <select @change="changeMember(item, $event.target.value, 'PUT')">
                 <option value="">Выберите подборку</option>
-                <option v-for="s in sets.filter((s) => s.personal && s.libraryId === item.libraryId && s.id !== collection?.id)" :key="s.id" :value="s.id">{{ s.name }}</option>
+                <option v-for="s in sets.filter((s) => s.personal && s.libraryId === item.libraryId && collectionId(s) !== setId)" :key="collectionId(s)" :value="collectionId(s)">{{ s.name }}</option>
               </select>
             </label>
             <button v-if="collection?.personal" @click="changeMember(item, setId, 'DELETE')">Убрать из подборки</button>

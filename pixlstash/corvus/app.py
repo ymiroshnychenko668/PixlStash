@@ -19,7 +19,7 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 
 from pixlstash.corvus.gallery import make_gallery_router, read_set
-from pixlstash.corvus.identity import IdentityProvider, Settings
+from pixlstash.corvus.identity import IdentityProvider, Settings, workspace_library
 from pixlstash.corvus.pinterest import create_pinterest_router
 from pixlstash.corvus.publication import create_publication_router
 from pixlstash.corvus.updates import register_updates
@@ -108,8 +108,12 @@ def create_app(vault, identity, state_dir, frontend=None):
                         '<body><script src="/auth/workspace.js"></script></body></html>',
                         status_code=401,
                     )
+                path = request.url.path
+                library = workspace_library(request)
+                if library is not None:
+                    path += "?" + urlencode({"workspaceLibraryId": library})
                 return RedirectResponse(
-                    "/auth/login?" + urlencode({"return_to": request.url.path}), 303
+                    "/auth/login?" + urlencode({"return_to": path}), 303
                 )
             raise
         if set_id is not None:
