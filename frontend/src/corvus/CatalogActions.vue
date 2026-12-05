@@ -96,7 +96,8 @@ onBeforeUnmount(() => controller.abort());
     <v-btn v-if="!readonly" size="small" variant="text" @click="logout">Sign out</v-btn>
     <span v-if="error" role="alert">{{ error }}</span>
     <v-dialog v-model="boardsOpen" max-width="540">
-      <v-card title="Мои доски Pinterest">
+      <v-card>
+        <v-card-title>Мои доски Pinterest</v-card-title>
         <v-card-text><PinterestBoards /></v-card-text>
         <v-card-actions><v-btn @click="boardsOpen = false">Close</v-btn></v-card-actions>
       </v-card>
@@ -105,5 +106,11 @@ onBeforeUnmount(() => controller.abort());
 </template>
 
 <style scoped>
-.catalog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding-inline: 8px; }
+.catalog-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+}
 </style>
