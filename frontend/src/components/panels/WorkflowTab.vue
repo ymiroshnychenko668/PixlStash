@@ -4070,7 +4070,7 @@ watch(
     card.value?.unsaved_changes,
   ],
   ([key, version, unsaved], [oldKey, oldVersion] = []) => {
-    if (!key || key !== oldKey) return;
+    if (isDeviceCatalog || !key || key !== oldKey) return;
     const moved =
       version !== oldVersion && version != null && oldVersion != null;
     if (moved) void followGraph(key, version);
