@@ -30,7 +30,7 @@ class ThumbnailBatch(BaseModel):
     ids: list[int]
 
 
-_NATIVE_CARD = _CARD + ", v.format, v.created_at, v.imported_at, v.size_bytes"
+_NATIVE_CARD = _CARD + ", v.format, v.created_at, v.imported_at, v.size_bytes, v.score, v.favourite"
 _SORTS = {
     "DATE": "v.created_at",
     "IMPORTED_AT": "v.imported_at",
@@ -52,6 +52,7 @@ def _native_card(row, *, actor=None):
         "original_file_name": card["title"],
         "file_path": card["title"],
         "format": card["format"].lower(),
+        "favourite": bool(card["favourite"]),
         "tags": tags,
     }
 
