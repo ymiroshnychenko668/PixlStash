@@ -111,6 +111,8 @@
       :y="contextMenuY"
       :selected-image-ids="selectedImageIds"
       :selected-media-support="selectedMediaSupport"
+      :catalog-library="selectionLibrary"
+      :catalog-selection-editable="canEditCatalogSelection(selectedImageIds, allGridImages)"
       :selected-character="String(selectionStore.selectedCharacter)"
       :selected-group-name="selectedGroupName"
       :selected-sort="sortStore.selectedSort"
@@ -179,6 +181,8 @@
       :x="lightboxCtxX"
       :y="lightboxCtxY"
       :selected-image-ids="lightboxCtxSelectedIds"
+      :catalog-library="lightboxCtxImage?.libraryId"
+      :catalog-selection-editable="canEditCatalogSelection(lightboxCtxSelectedIds, [lightboxCtxImage])"
       :selected-character="String(selectionStore.selectedCharacter)"
       :scrapheap-pictures-id="String(SCRAPHEAP_PICTURES_ID)"
       :lock-reason="lightboxCtxLockReason"
@@ -1237,6 +1241,7 @@
           :captioner-plugins="captionerPlugins"
           :all-grid-images="allGridImages"
           :catalog-library="selectionLibrary"
+          @catalog-score="value => applyScoresForSelection(selectedImageIds, value)"
           :selected-character="String(selectionStore.selectedCharacter)"
               :impossible-sources="filterStore.impossibleSources"
           :clearing-impossible="clearingImpossibleTags"
@@ -1304,6 +1309,8 @@ import {
   nextTick,
   onUnmounted,
 } from "vue";
+import { deleteCatalogSelection } from "../../corvus/catalogMedia";
+import { canEditCatalogSelection } from "../../corvus/catalogPermissions";
 import { catalogSetId, isDeviceCatalog, workspaceLibraryId } from "../../corvus/profile";
 import { useRoute, useRouter } from "vue-router";
 import { useFilterStore } from "../../stores/useFilterStore";
@@ -4214,6 +4221,14 @@ async function deleteSelected(
   const scoped = Array.isArray(idsOverride) && idsOverride.length > 0;
   const baseIds = scoped ? idsOverride : selectedImageIds.value;
   if (!baseIds.length) return [];
+  if (isDeviceCatalog) {
+    const deleted = await deleteCatalogSelection(baseIds, allGridImages.value);
+    if (deleted.length) {
+      clearSelection();
+      await fetchAllGridImages({ force: true });
+    }
+    return deleted;
+  }
   const isScrapheapSelection = isScrapheapView.value;
 
   // For non-scrapheap deletions, expand collapsed stacks to all their members
