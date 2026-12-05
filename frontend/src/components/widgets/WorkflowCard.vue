@@ -114,16 +114,14 @@
         >
       </span>
       <AppButton
-        v-if="!isDeviceCatalog || editor.available.value"
+        v-if="!isDeviceCatalog"
         variant="outline"
         size="sm"
         icon-left="play"
-        :disabled="isDeviceCatalog && editor.opening.value"
         tabindex="-1"
-        @click="isDeviceCatalog ? editor.launch() : emit('run')"
+        @click="emit('run')"
         >Run it…</AppButton
       >
-      <span v-if="isDeviceCatalog && editor.error.value" role="alert">{{ editor.error.value }}</span>
     </div>
 
     <!-- The visible rows are hidden from assistive tech: the card's own label
@@ -206,6 +204,18 @@
          changes; *Unsaved* follows it, so a badge that comes and goes moves
          nothing. -->
     <div class="wf-card__start">
+      <AppButton
+        v-if="isDeviceCatalog && editor.available.value"
+        class="wf-card__run"
+        data-workflow-editor
+        variant="primary"
+        size="sm"
+        icon-left="play"
+        :disabled="editor.opening.value"
+        aria-keyshortcuts="R"
+        @click.stop="editor.launch"
+      >Run it…</AppButton>
+      <span v-if="isDeviceCatalog && editor.error.value" role="alert">{{ editor.error.value }}</span>
       <!-- The favourite leads the row (#1578): filled when it is one, and the
            outline on the pointer's card. Its own button, so it takes the
            click here; the row is `pointer-events: none` around it. -->
@@ -337,7 +347,6 @@ const editor = useCatalogEditor(
   computed(() => props.card.editorSource?.pictureId),
   computed(() => props.card),
 );
-defineExpose({ launchEditor: editor.launch });
 const emit = defineEmits(["run", "toggle-favourite"]);
 
 /**
@@ -647,6 +656,10 @@ const accessibleName = computed(() =>
 }
 
 /* The row places them; the shared badge rule would stack them on one spot. */
+.wf-card__run {
+  pointer-events: auto;
+}
+
 .wf-card__start > .wf-card__badge {
   position: static;
 }

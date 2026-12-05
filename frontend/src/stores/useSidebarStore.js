@@ -28,10 +28,8 @@ function saveFlag(key, val) {
 // the reader opens it from the toolbar toggle and the choice is then kept.
 const STATS_KEY = "pixlstash:statsSidebarOpen";
 
-// The Workflows inspector's own open flag. It describes the selection, so it
-// defaults OPEN: the grid is laid out around it from the first paint and a
-// click on a card never reflows the columns under the pointer. The stats
-// sidebar describes the library and keeps its own, closed-by-default flag.
+// The Workflows inspector starts beside the cards when the viewport has room.
+// An explicit preference applies at every width.
 const WORKFLOW_INSPECTOR_KEY = "pixlstash:workflowInspectorOpen";
 
 // The Models screen's rail (Models | Tasks). Closed on a fresh install and then
@@ -56,13 +54,15 @@ const SIDEBAR_DOCKED_KEY = "pixlstash:sidebarDocked";
 // slides in as an overlay on hover). Toggled from the sidebar's Library header.
 const SIDEBAR_PINNED_KEY = "pixlstash:sidebarPinned";
 
+export const SIDEBAR_HIDE_BREAKPOINT = 790;
+
 export const useSidebarStore = defineStore("sidebar", () => {
   const sidebarDocked = ref(loadFlag(SIDEBAR_DOCKED_KEY, false)); // width pref
   const sidebarPinned = ref(loadFlag(SIDEBAR_PINNED_KEY, true)); // visibility pref
   // Transient reveal state for auto-hide: true while the sidebar is peeked open.
   const autoRevealed = ref(false);
   const statsOpen = ref(loadFlag(STATS_KEY, false));
-  const workflowInspectorOpen = ref(loadFlag(WORKFLOW_INSPECTOR_KEY, true));
+  const workflowInspectorChoice = ref(loadFlag(WORKFLOW_INSPECTOR_KEY, null));
   const modelsRailOpen = ref(loadFlag(MODELS_RAIL_KEY, false));
   const lightboxRailOpen = ref(loadFlag(LIGHTBOX_RAIL_KEY, true));
   const reviewsRailOpen = ref(loadFlag(REVIEWS_RAIL_KEY, true));
@@ -72,8 +72,14 @@ export const useSidebarStore = defineStore("sidebar", () => {
   // `tasksPillRequest`, so two new selections in a row are two nudges.
   const inspectorNudge = ref(0);
   // Responsive override: a narrow/mobile window is always auto-hide + full width.
-  const sidebarForcedHidden = ref(false);
+  const sidebarForcedHidden = ref(
+    typeof window !== "undefined" && window.innerWidth < SIDEBAR_HIDE_BREAKPOINT,
+  );
   const statsForcedHidden = ref(false);
+  const workflowInspectorOpen = computed({
+    get: () => workflowInspectorChoice.value ?? !sidebarForcedHidden.value,
+    set: (open) => { workflowInspectorChoice.value = open; },
+  });
 
   const effectivePinned = computed(() =>
     sidebarForcedHidden.value ? false : sidebarPinned.value,

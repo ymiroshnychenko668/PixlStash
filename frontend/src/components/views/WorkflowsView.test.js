@@ -2596,13 +2596,13 @@ describe("favourites (#1578)", () => {
     );
   });
 
-  it("opens a covered catalog card through the inspector or its scoped R shortcut", async () => {
+  it.each([true, false])("offers the covered card's Run button and R shortcut when edit access is %s", async canEdit => {
     const profile = await import("../../corvus/profile");
     const editors = await import("../../corvus/useCatalogEditor");
     const mode = vi.spyOn(profile, "isDeviceCatalog", "get").mockReturnValue(true);
     const launch = vi.fn();
     const editor = vi.spyOn(editors, "useCatalogEditor").mockImplementation((id, selected) => ({
-      available:{value:true}, opening:{value:false}, error:{value:""},
+      available:{value:canEdit}, opening:{value:false}, error:{value:""},
       launch:() => launch(id.value, selected.value.editorSource),
     }));
     try {
@@ -2612,12 +2612,15 @@ describe("favourites (#1578)", () => {
       })] });
       const wrapper = await grid();
       const row = wrapper.find(".wfv-row");
-      expect(row.findAll("button").some(btn => /Run it/.test(btn.text()))).toBe(false);
+      const buttons = row.findAll("button").filter(button => /Run it/.test(button.text()));
+      expect(buttons).toHaveLength(canEdit ? 1 : 0);
+      if (canEdit) await buttons[0].trigger("click");
       const inspector = vi.spyOn(useSidebarStore(),"showCardInInspector");
       await row.trigger("dblclick");
       expect(inspector).toHaveBeenCalledWith("workflows");
       await row.trigger("keydown",{key:"r"});
-      expect(launch).toHaveBeenCalledExactlyOnceWith(1,source);
+      expect(launch).toHaveBeenCalledTimes(canEdit ? 2 : 0);
+      if (canEdit) expect(launch).toHaveBeenLastCalledWith(1,source);
       expect(useRunDialogStore().source).toBeFalsy();
     } finally {
       editor.mockRestore();

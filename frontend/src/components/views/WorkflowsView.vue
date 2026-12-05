@@ -478,7 +478,6 @@
                 @dragleave="onModelDragLeave(entry.key, $event)"
               >
                 <WorkflowCard
-                  :ref="el => registerCard(entry.key, el)"
                   :card="entry.card"
                   :selected="cardSelected(entry.key)"
                   :run-failure="runDialog.failures[entry.card.id] ?? null"
@@ -1419,7 +1418,7 @@ function onKeyDown(event) {
     event.preventDefault();
     if (entry && !store.selectedKeys.includes(entry.key)) store.select(entry.key);
     if (!event.repeat && store.runnableCard && !store.runnableCard.draft) {
-      if (isDeviceCatalog) renderedCards.get(store.runnableCard.id)?.launchEditor();
+      if (isDeviceCatalog) activeCardButton("[data-workflow-editor]")?.click();
       else runSelected();
     }
     return;
@@ -1518,15 +1517,6 @@ function toggleFavourites(keys) {
   announcement.value = `${on ? "Favourited" : "Unfavourited"} ${
     n === 1 ? "workflow" : `${n} workflows`
   }`;
-}
-
-// The stock keyboard shortcut also applies to cards with a picture cover,
-// whose pointer action lives in the inspector rather than on the cover.
-const renderedCards = new Map();
-function registerCard(key, component) {
-  if (!isDeviceCatalog) return;
-  if (component) renderedCards.set(key, component);
-  else renderedCards.delete(key);
 }
 
 /** One of the cursor card's own `tabindex="-1"` buttons. */
