@@ -26,7 +26,28 @@
            else the grid menu offers is already reachable from the
            lightbox chrome or is multi-select-only, so it is hidden here.
            ════════════════════════════════════════════════════════════ -->
-      <template v-if="lightboxMode">
+      <template v-if="isDeviceCatalog">
+        <a v-if="contextImage?.id && !lightboxMode && selectedImageIds.length === 1"
+          class="ctx-item" role="menuitem" :href="catalogPictureUrl">
+          <v-icon class="ctx-icon">mdi-image-outline</v-icon>Open material
+        </a>
+        <a v-if="contextImage?.id && selectedImageIds.length === 1"
+          class="ctx-item" role="menuitem" :href="catalogOriginalUrl" :download="contextImage.original_file_name || contextImage.title || true">
+          <v-icon class="ctx-icon">mdi-download-outline</v-icon>Download original
+        </a>
+        <template v-if="catalogSelectionEditable">
+          <AddToEntityControl v-if="!lightboxMode && catalogSetLibrary" type="set"
+            placement="right" :catalog-library="catalogSetLibrary" :subject-ids="selectedImageIds"
+            allow-create @added="emit('added-to-set', $event)" @create="delegateWith('create-set', $event)" />
+          <button v-if="!lightboxMode" class="ctx-item" role="menuitem"
+            @click="delegate('open-tag-panel')"><v-icon class="ctx-icon">mdi-tag-plus</v-icon>Tag…</button>
+          <button class="ctx-item ctx-item--danger" role="menuitem"
+            @click="onAction('delete-selected')">
+            <v-icon class="ctx-icon">mdi-delete</v-icon>Delete from catalog
+          </button>
+        </template>
+      </template>
+      <template v-else-if="lightboxMode">
         <button
           v-if="contextImage?.id"
           class="ctx-item"
@@ -366,11 +387,10 @@
               v-bind="tipProps"
               type="set"
               placement="right"
-              :allow-create="!catalogCanEdit || !!catalogSetLibrary"
-              :catalog-library="catalogSetLibrary"
+              allow-create
               :subject-ids="selectedImageIds"
               :disabled="!selectedImageIds.length || !!groupingLockReason"
-              :readonly="isReadOnly && !(catalogSelectionEditable && catalogSetLibrary)"
+              :readonly="isReadOnly"
               :locked-set-ids="lockedSetIds"
               @added="emit('added-to-set', $event)"
               @create="delegateWith('create-set', $event)"
@@ -425,7 +445,7 @@
       <template v-if="!isScrapheapView">
         <button
           class="ctx-item"
-          :disabled="!selectedImageIds.length || (isReadOnly && !catalogSelectionEditable) || !!lockReason"
+          :disabled="!selectedImageIds.length || isReadOnly || !!lockReason"
           aria-keyshortcuts="T"
           @click="delegate('open-tag-panel')"
         >
@@ -870,6 +890,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog, catalogWorkspaceUrl, catalogSetId, addCatalogScope } from "../../corvus/profile";
 import { catalogCanEdit, canEditCatalogSelection } from "../../corvus/catalogPermissions";
 import {
   computed,
@@ -902,6 +923,8 @@ const props = defineProps({
   x: { type: Number, default: 0 },
   y: { type: Number, default: 0 },
   selectedImageIds: { type: Array, default: () => [] },
+  catalogLibrary: { type: String, default: null },
+  catalogSelectionEditable: { type: Boolean, default: false },
   selectedMediaSupport: {
     type: Object,
     default: () => ({ hasImages: false, hasVideos: false }),
@@ -955,9 +978,16 @@ const props = defineProps({
 // the dark lightbox there and nowhere else.
 const onDark = computed(() => props.lightboxMode);
 const catalogSelectionEditable = computed(() =>
-  canEditCatalogSelection(props.selectedImageIds, [props.contextImage]));
+  props.catalogSelectionEditable || canEditCatalogSelection(props.selectedImageIds, [props.contextImage]));
 const catalogSetLibrary = computed(() =>
-  props.selectedImageIds.length === 1 ? props.contextImage?.libraryId : null);
+  props.catalogLibrary || (props.selectedImageIds.length === 1 ? props.contextImage?.libraryId : null));
+const catalogPictureUrl = computed(() => catalogWorkspaceUrl(catalogSetId ? "/set/" + catalogSetId : "/",
+  { overlay: String(props.contextImage.id) }));
+const catalogOriginalUrl = computed(() => {
+  const url = new URL("/api/v1/pictures/" + props.contextImage.id + "/original", location.origin);
+  addCatalogScope(url.searchParams);
+  return url.href;
+});
 const isLightboxVideo = computed(() => props.contextImage?.mediaKind === "video");
 const lightboxMediaNoun = computed(() =>
   isLightboxVideo.value ? "video" : "picture",

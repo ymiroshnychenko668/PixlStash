@@ -129,7 +129,12 @@
           <span class="pill-verb-label">Tag</span>
           <kbd class="fm-kbd pill-verb-kbd" aria-hidden="true">T</kbd>
         </AppBarButton>
-        <Tooltip v-if="showTagControls" :text="addToSetTitle">
+        <StarRatingOverlay
+          v-if="isDeviceCatalog && showTagControls" icon-size="16"
+          :score="catalogSelectionScore" aria-label="Rate selected materials"
+          @set-score="emit('catalog-score', $event)"
+        />
+        <Tooltip v-if="showTagControls && (!isDeviceCatalog || catalogLibrary)" :text="addToSetTitle">
           <template #activator="{ props: tipProps }">
             <AddToEntityControl
               v-bind="withRef(tipProps, (el) => (addToSetRef = el))"
@@ -310,13 +315,14 @@
              side by side, one of them destructive, is the adjacency this pill
              can least afford. -->
         <AppBarButton
-          v-if="!isDeviceCatalog"
+          v-if="!isDeviceCatalog || showTagControls"
           class="delete-btn"
           shape="round"
-          data-verb="scrapheap"
+          :data-verb="isDeviceCatalog ? 'delete' : 'scrapheap'"
+          :aria-label="isDeviceCatalog ? 'Delete from catalog' : undefined"
           icon="delete"
           danger
-          :disabled="!hasSelection || isReadOnly"
+          :disabled="!hasSelection || (isReadOnly && !showTagControls)"
           :tooltip="deleteTitle"
           @click="$emit('delete-selected')"
         />
@@ -335,6 +341,7 @@
 </template>
 
 <script setup>
+import StarRatingOverlay from "../widgets/StarRatingOverlay.vue";
 import { canEditCatalogSelection } from "../../corvus/catalogPermissions";
 import { withRef } from "../../utils/withRef.js";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -410,6 +417,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
+  "catalog-score",
   "clear-selection",
   "favourite",
   "added-to-set",
@@ -546,6 +554,11 @@ const favouriteOn = computed(() => {
   );
   return rows.length > 0 && rows.every((img) => img.favourite);
 });
+const catalogSelectionScore = computed(() => {
+  const ids = new Set(props.selectedImageIds.map(String));
+  const ratings = new Set(props.allGridImages.filter(row => row && ids.has(String(row.id))).map(row => row.score || 0));
+  return ratings.size === 1 ? [...ratings][0] : 0;
+});
 const favouriteLabel = computed(() => favouriteVerb(favouriteOn.value));
 
 // One number opens the half. Pictures and faces are different units, so when
@@ -591,6 +604,7 @@ const clearTitle = computed(() =>
 // raises an undoable receipt. Inside it, it is the irreversible one.
 const deleteTitle = computed(() => {
   const n = props.selectedCount;
+  if (isDeviceCatalog) return "Permanently delete from the media library";
   return isScrapheapView.value
     ? `Delete ${n} forever (Del)`
     : `Move ${n} to Scrapheap (Del)`;

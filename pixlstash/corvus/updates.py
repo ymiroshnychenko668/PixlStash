@@ -45,7 +45,14 @@ def register_updates(app, identity):
                 if previous is None:
                     await socket.accept()
                 if snapshot != previous:
-                    await socket.send_json({"type": "catalog.invalidate"})
+                    message = {"type": "catalog.invalidate"}
+                    if (
+                        previous
+                        and snapshot[:2] == previous[:2]
+                        and previous[2] < snapshot[2]
+                    ):
+                        message["additionsOnly"] = True
+                    await socket.send_json(message)
                     previous = snapshot
                 try:
                     message = await asyncio.wait_for(socket.receive(), CHECK_INTERVAL)

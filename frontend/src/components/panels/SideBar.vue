@@ -6516,7 +6516,7 @@ defineExpose({
     <!-- The footer band (#2159): one amber Import that names where the
          pictures will land. Owner only, and not on the docked rail. -->
     <div
-      v-if="!sidebarStore.effectiveDocked && !isReadOnly"
+      v-if="!sidebarStore.effectiveDocked && (!isReadOnly || catalogCanEdit)"
       class="sidebar-footer-band"
     >
       <AppButton
@@ -6575,6 +6575,29 @@ defineExpose({
       @contextmenu.prevent
       @mousedown.stop
     >
+      <template v-if="isDeviceCatalog">
+        <button class="ctx-item" @click="selectSet(sidebarCtxSet?.id ?? null); closeSidebarCtxMenu()">
+          <v-icon class="ctx-icon">mdi-image-multiple-outline</v-icon>
+          {{ sidebarCtxSet ? "Open set" : "All Pictures" }}
+        </button>
+        <button v-if="editableCatalogLibraries.length" class="ctx-item"
+          @click="createSet(); closeSidebarCtxMenu()">
+          <v-icon class="ctx-icon">mdi-image-album</v-icon>Create set
+        </button>
+        <button v-if="catalogCanEdit" class="ctx-item"
+          @click="emit('open-import'); closeSidebarCtxMenu()">
+          <v-icon class="ctx-icon">mdi-plus</v-icon>Import
+        </button>
+        <button v-if="canEditSelectedSet" class="ctx-item"
+          @click="openSetEditor(sidebarCtxSet); closeSidebarCtxMenu()">
+          <v-icon class="ctx-icon">mdi-pencil</v-icon>Edit
+        </button>
+        <button v-if="canEditSelectedSet" class="ctx-item ctx-item--danger"
+          @click="deleteSetsByIds(ctxSetDeleteIds); closeSidebarCtxMenu()">
+          <v-icon class="ctx-icon">mdi-trash-can-outline</v-icon>Delete set
+        </button>
+      </template>
+      <template v-else>
       <!-- ── Read-only indicator ───────────────────────────────── -->
       <!-- Suppressed for the empty-space menu: its view toggles (auto-hide,
            dock) are not content edits and stay enabled in read-only. -->
@@ -7397,6 +7420,7 @@ defineExpose({
           }}</v-icon>
           Dock mode
         </button>
+      </template>
       </template>
     </div>
   </Teleport>

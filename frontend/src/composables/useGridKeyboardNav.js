@@ -1,5 +1,6 @@
 import { computed } from "vue";
 import { getPictureId } from "../utils/media.js";
+import { canEditCatalogSelection } from "../corvus/catalogPermissions";
 import { isReadOnly } from "../utils/apiClient";
 import {
   rowAtOffset,
@@ -80,6 +81,8 @@ export function useGridKeyboardNav(
   const sidebarStore = useSidebarStore();
   const gridStore = useGridStore();
   const tagClipboard = useTagClipboardStore();
+  const canCurate = (ids) => !isReadOnly.value || canEditCatalogSelection(ids, allGridImages.value);
+
 
   /**
    * The star rating a bare digit gives: 0-5 with no modifier held, else null.
@@ -547,7 +550,8 @@ export function useGridKeyboardNav(
         focusCursor(idx);
       }
     } else if (event.key === "Delete" || event.key === "Backspace") {
-      if (selectedImageIds.value.length > 0 && !isReadOnly.value) {
+      if (selectedImageIds.value.length > 0 && canCurate(selectedImageIds.value)) {
+        event.preventDefault();
         deleteSelected();
       }
     } else if ((event.ctrlKey || event.metaKey) && event.key === "a") {
@@ -564,8 +568,7 @@ export function useGridKeyboardNav(
       lastSelectedImageId = null;
     } else if (
       (event.key === "t" || event.key === "T") &&
-      selectedImageIds.value.length > 0 &&
-      !isReadOnly.value
+      selectedImageIds.value.length > 0 && canCurate(selectedImageIds.value)
     ) {
       event.preventDefault();
       selectionBarRef.value?.openTagInput();
@@ -575,7 +578,6 @@ export function useGridKeyboardNav(
       !event.metaKey &&
       !event.altKey &&
       !lightboxOpen.value &&
-      !isReadOnly.value &&
       !isScrapheap()
     ) {
       // H favourites the selection, else the hovered picture, else the
@@ -585,7 +587,7 @@ export function useGridKeyboardNav(
         : [
             allGridImages.value[hoveredImageIdx.value ?? cursorIdx.value]?.id,
           ].filter(Boolean);
-      if (!ids.length) return;
+      if (!ids.length || !canCurate(ids)) return;
       event.preventDefault();
       toggleFavourite(ids);
     } else if (
@@ -622,20 +624,20 @@ export function useGridKeyboardNav(
     } else if (
       (hoveredImageIdx.value !== null || selectedImageIds.value.length > 0) &&
       !lightboxOpen.value &&
-      !isReadOnly.value &&
       starRating(event) !== null
     ) {
       // A bare 0-5 sets the star rating: the selection, else the hovered picture.
       const score = starRating(event);
       if (selectedImageIds.value.length > 0) {
         const ids = selectedImageIds.value.slice();
+        if (!canCurate(ids)) return;
         applyScoresForSelection(ids, score);
         event.preventDefault();
         return;
       }
       const idx = hoveredImageIdx.value;
       const img = allGridImages.value[idx];
-      if (img && img.id) {
+      if (img && img.id && canCurate([img.id])) {
         setScore(img, score);
         event.preventDefault();
       }

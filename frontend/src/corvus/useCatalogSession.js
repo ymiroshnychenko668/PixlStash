@@ -2,6 +2,7 @@
 // server. The device BFF has an OIDC session and a per-principal invalidation
 // stream. Recreate the document on identity/ACL changes to drop all native
 // Pinia state, decoded thumbnails and open Lightbox metadata together.
+import { catalogImportOpen, catalogRefreshDeferred, currentCatalogDeletion } from "./catalogMedia";
 import { onMounted, onUnmounted } from "vue";
 import { catalogSetId, isDeviceCatalog, catalogQuery } from "./profile";
 import { isAuthenticated, onSessionReset, sessionContext } from "../utils/apiClient";
@@ -65,8 +66,21 @@ export function useCatalogSession(checking) {
       socket = current;
       let received = false;
       current.onmessage = (event) => {
-        if (current !== socket || JSON.parse(event.data).type !== "catalog.invalidate") return;
-        if (received) reload();
+        const message = JSON.parse(event.data);
+        if (current !== socket || message.type !== "catalog.invalidate") return;
+        if (message.additionsOnly && catalogImportOpen.value) {
+          catalogRefreshDeferred.value = true;
+          return;
+        }
+        if (received) {
+          const deleting = currentCatalogDeletion();
+          if (deleting) {
+            // Hide the revoked snapshot immediately. Let the confirmed
+            // per-picture requests finish before reloading cancels them.
+            suspend();
+            void deleting.finally(reload);
+          } else reload();
+        }
         received = true;
       };
       current.onclose = () => {

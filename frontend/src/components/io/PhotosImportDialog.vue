@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import {
   extractSupportedImportFilesFromDataTransfer,
   isImportOrModelFile,
@@ -15,9 +15,14 @@ import AppButton from "../widgets/AppButton.vue";
 import AppDialog from "../widgets/AppDialog.vue";
 import { useNoticeStore } from "../../stores/useNoticeStore";
 
-import { API_BASE_URL } from "../../utils/apiClient";
+import { isDeviceCatalog, catalogSetId, workspaceLibraryId } from "../../corvus/profile";
+import { canEditCatalogLibrary } from "../../corvus/catalogPermissions";
+import { catalogImageType, catalogImportAccept, catalogImportOpen, catalogRefreshDeferred, importCatalogFile } from "../../corvus/catalogMedia";
+import { listPictureSets, bulkAddPicturesToSet } from "../../api/pictureSets";
+import { API_BASE_URL, newOperationBatchId, sessionContext } from "../../utils/apiClient";
 const props = defineProps({
   open: { type: Boolean, default: false },
+  initialFiles: { type: Array, default: () => [] },
   defaultProjectId: { type: [Number, null], default: null },
   backendUrl: { type: String, default: () => API_BASE_URL },
 });
@@ -88,8 +93,82 @@ async function fetchProjects() {
   }
 }
 
+const catalogLibrary = ref(null);
+const catalogLibraries = ref([]);
+const catalogSet = ref(null);
+const catalogFiles = ref([]);
+const catalogBusy = ref(false);
+const catalogError = ref("");
+let controller;
+
+async function loadCatalogLibraries() {
+  catalogError.value = "";
+  try {
+    const sets = await listPictureSets();
+    catalogSet.value = sets.find(row => row.id === catalogSetId);
+    const scoped = workspaceLibraryId || catalogSet.value?.libraryId;
+    catalogLibraries.value = (sessionContext.value?.editableLibraryIds || [])
+      .filter(id => !scoped || scoped === id)
+      .map(id => ({ value: id, title: sets.find(row => !row.personal && row.libraryId === id)?.name || id }));
+    catalogLibrary.value = catalogLibraries.value.length === 1 ? catalogLibraries.value[0].value : null;
+  } catch {
+    catalogError.value = "Could not load the libraries available for import.";
+  }
+}
+
+function selectCatalogFiles(files) {
+  if (catalogBusy.value) return;
+  const supported = files.filter(catalogImageType);
+  catalogError.value = files.length !== supported.length ? "Select JPEG or PNG pictures." : "";
+  catalogFiles.value.push(...supported.map(file => ({
+    file, key: newOperationBatchId(), state: "Ready", assetId: null, receipt: null, done: false,
+  })));
+  if (localInputRef.value) localInputRef.value.value = "";
+}
+
+async function publishCatalogFiles() {
+  const library = catalogLibrary.value;
+  if (catalogBusy.value || !canEditCatalogLibrary(library) || !catalogFiles.value.length) return;
+  catalogBusy.value = true;
+  catalogError.value = "";
+  controller = new AbortController();
+  try {
+    for (const row of catalogFiles.value) {
+      if (row.done) continue;
+      if (controller.signal.aborted) break;
+      try {
+        row.state = "Uploading";
+        row.receipt ??= await importCatalogFile(row, library, controller.signal);
+        if (catalogSet.value?.personal && row.receipt.pictureId) {
+          await bulkAddPicturesToSet(catalogSet.value.id, [row.receipt.pictureId]);
+        }
+        row.state = row.receipt.visible === false ? "Published outside the current filter" : "Imported";
+        row.done = true;
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        row.state = error.response?.data?.detail || error.message || "Import failed";
+        catalogError.value = "Some files could not be imported.";
+      }
+    }
+  } finally {
+    catalogBusy.value = false;
+  }
+}
+
+function closeDialog() {
+  controller?.abort();
+  if (isDeviceCatalog && (catalogRefreshDeferred.value || catalogFiles.value.some(row => row.assetId))) location.reload();
+  else dialogOpen.value = false;
+}
+
+onUnmounted(() => {
+  if (!isDeviceCatalog) return;
+  controller?.abort();
+  catalogImportOpen.value = false;
+});
+
 const dropMessage = computed(() => {
-  const count = localFiles.value.length;
+  const count = isDeviceCatalog ? catalogFiles.value.length : localFiles.value.length;
   if (!count) {
     return "Drop files here or select files with the Choose Files button.";
   }
@@ -107,6 +186,7 @@ function openLocalPicker() {
 }
 
 function handleLocalChange(event) {
+  if (isDeviceCatalog) return selectCatalogFiles(Array.from(event?.target?.files || []));
   const files = getSupportedFiles(event?.target?.files);
   localFiles.value = files;
   if (files.length) {
@@ -162,6 +242,7 @@ async function handleLocalDrop(event) {
     event?.dataTransfer,
     { accept: isImportOrModelFile },
   );
+  if (isDeviceCatalog) return selectCatalogFiles(files);
   if (!files.length) {
     // Said here: the window's importer leaves this drop to the dropzone.
     noticeStore.warning(UNSUPPORTED_FILES_NOTICE, {
@@ -175,7 +256,14 @@ async function handleLocalDrop(event) {
 }
 
 watch(dialogOpen, (isOpen) => {
-  if (isOpen) fetchProjects();
+  if (isDeviceCatalog) {
+    catalogImportOpen.value = isOpen;
+    if (isOpen) {
+      catalogFiles.value = [];
+      selectCatalogFiles(props.initialFiles);
+      void loadCatalogLibraries();
+    }
+  } else if (isOpen) fetchProjects();
 });
 </script>
 
@@ -184,12 +272,18 @@ watch(dialogOpen, (isOpen) => {
     :open="dialogOpen"
     title="Import photos"
     fullscreen
-    @close="dialogOpen = false"
+    @close="closeDialog"
   >
     <div class="import-project-row">
       <span class="import-title-text">Import to</span>
       <v-select
-        :model-value="selectedProjectId"
+        v-if="isDeviceCatalog" v-model="catalogLibrary" :items="catalogLibraries"
+        label="Library" item-title="title" item-value="value" variant="outlined"
+        density="compact" hide-details class="import-project-select"
+        :disabled="catalogBusy || catalogFiles.some(row => row.state !== 'Ready')"
+      />
+      <v-select
+        v-else :model-value="selectedProjectId"
         :items="projectSelectItems"
         item-title="title"
         item-value="value"
@@ -203,12 +297,12 @@ watch(dialogOpen, (isOpen) => {
       />
     </div>
     <ProjectEditor
-      :open="projectEditorOpen"
+      v-if="!isDeviceCatalog" :open="projectEditorOpen"
       :project="null"
       @close="projectEditorOpen = false"
       @saved="onProjectSaved"
     />
-    <v-tabs v-model="activeTab" class="photo-import-tabs">
+    <v-tabs v-if="!isDeviceCatalog" v-model="activeTab" class="photo-import-tabs">
       <v-tab value="local">Local import</v-tab>
       <v-tab value="google">Google Photos</v-tab>
       <v-tab value="icloud">iCloud Photos</v-tab>
@@ -219,7 +313,7 @@ watch(dialogOpen, (isOpen) => {
         <div class="google-photos-instructions">
           <div class="google-photos-section-title">Local files</div>
           <p class="google-photos-note">
-            Select images, videos, or ZIP archives to import.
+            {{ isDeviceCatalog ? "Select JPEG or PNG pictures." : "Select images, videos, or ZIP archives to import." }}
           </p>
           <div
             class="local-import-dropzone"
@@ -240,16 +334,26 @@ watch(dialogOpen, (isOpen) => {
               class="local-import-input"
               type="file"
               multiple
-              :accept="IMPORT_FILE_ACCEPT"
+              :accept="isDeviceCatalog ? catalogImportAccept : IMPORT_FILE_ACCEPT"
               @change="handleLocalChange"
             />
-            <AppButton @click="openLocalPicker">
+            <AppButton :disabled="catalogBusy" @click="openLocalPicker">
               Choose files
             </AppButton>
+            <AppButton v-if="isDeviceCatalog && !catalogFiles.every(row => row.done)" variant="primary"
+              :disabled="!catalogLibrary || !catalogFiles.length || catalogBusy" @click="publishCatalogFiles">
+              {{ catalogFiles.some(row => row.state !== "Ready") ? "Retry" : "Import" }}
+            </AppButton>
+            <AppButton v-if="isDeviceCatalog && catalogFiles.length && catalogFiles.every(row => row.done)"
+              variant="primary" @click="closeDialog">Done</AppButton>
           </div>
         </div>
+        <ul v-if="isDeviceCatalog && catalogFiles.length" aria-live="polite">
+          <li v-for="row in catalogFiles" :key="row.key">{{ row.file.name }} · {{ row.state }} <small v-if="row.assetId">{{ row.assetId }}</small></li>
+        </ul>
+        <p v-if="catalogError" role="alert">{{ catalogError }}</p>
       </v-window-item>
-      <v-window-item value="google">
+      <v-window-item v-if="!isDeviceCatalog" value="google">
         <div class="google-photos-instructions">
           <div class="google-photos-section-title">
             Google Takeout export
@@ -274,7 +378,7 @@ watch(dialogOpen, (isOpen) => {
           </div>
         </div>
       </v-window-item>
-      <v-window-item value="icloud">
+      <v-window-item v-if="!isDeviceCatalog" value="icloud">
         <div class="google-photos-instructions">
           <div class="google-photos-section-title">
             iCloud Photos export
@@ -307,7 +411,7 @@ watch(dialogOpen, (isOpen) => {
           </div>
         </div>
       </v-window-item>
-      <v-window-item value="flickr">
+      <v-window-item v-if="!isDeviceCatalog" value="flickr">
         <div class="google-photos-instructions">
           <div class="google-photos-section-title">Flickr export</div>
           <ol>

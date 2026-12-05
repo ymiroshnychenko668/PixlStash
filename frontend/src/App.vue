@@ -68,6 +68,7 @@ import TitleBar from "./components/TitleBar.vue";
 import PhotosImportDialog from "./components/io/PhotosImportDialog.vue";
 import RestoreConfirmDialog from "./components/widgets/RestoreConfirmDialog.vue";
 import TelemetryConsentDialog from "./components/dialogs/TelemetryConsentDialog.vue";
+import { catalogCanEdit } from "./corvus/catalogPermissions";
 import { isDeviceCatalog, workspaceParentOrigin } from "./corvus/profile";
 import CatalogActions from "./corvus/CatalogActions.vue";
 import ImageGrid from "./components/views/ImageGrid.vue";
@@ -229,6 +230,7 @@ const telemetryConsentVisible = computed(
 );
 const telemetryInstallIsNew = ref(false);
 const photosDialogOpen = ref(false);
+const catalogDroppedFiles = ref([]);
 // Seeded from the marker the server substituted into the document, not from
 // "pip" -- see `defaultInstallType` for why the value held here before
 // `/version` answers is the one that actually gets reported. The fetch below
@@ -817,10 +819,18 @@ function openStatsFromTab() {
 }
 
 function openImportDialog() {
+  catalogDroppedFiles.value = [];
   photosDialogOpen.value = true;
 }
 
 async function handleLocalImport({ files, projectId } = {}) {
+  if (isDeviceCatalog) {
+    if (catalogCanEdit.value && files?.length) {
+      catalogDroppedFiles.value = files;
+      photosDialogOpen.value = true;
+    }
+    return;
+  }
   photosDialogOpen.value = false;
   await nextTick();
   // `undefined` means "the caller did not say", and the answer is the project
@@ -1105,6 +1115,7 @@ defineExpose({
         />
         <PhotosImportDialog
           v-model:open="photosDialogOpen"
+          :initial-files="catalogDroppedFiles"
           :default-project-id="sidebarRef?.currentProjectId ?? null"
           @local-import="handleLocalImport"
           @project-created="refreshSidebar"
