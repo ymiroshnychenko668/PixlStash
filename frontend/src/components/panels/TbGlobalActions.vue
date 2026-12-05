@@ -5,7 +5,7 @@
        is the library's, not a screen's, and undo is how a reader recovers from
        anywhere. Mounted in a read-only session too, inert: UndoControl owns
        that state. -->
-  <UndoControl />
+  <UndoControl v-if="!isDeviceCatalog" />
   <!-- Settings lives in the title bar (#2158): one control, the same place in
        every workspace. -->
   <!-- ── Right-rail toggle ─────────────────────────────────────────────── -->
@@ -43,6 +43,7 @@
 // rail is called on that screen.
 
 import { computed, ref, watch } from "vue";
+import { isDeviceCatalog } from "../../corvus/profile";
 import { useSidebarStore } from "../../stores/useSidebarStore";
 import AppBarButton from "../widgets/AppBarButton.vue";
 import UndoControl from "./UndoControl.vue";
