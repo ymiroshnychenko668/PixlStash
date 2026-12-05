@@ -22,8 +22,12 @@ def catalog(root, authorize=None):
         )
         if authorize is not None:
             from pixlstash.corvus.gallery import make_gallery_router
+            from pixlstash.corvus.native import make_native_router
 
             app.include_router(make_gallery_router(vault, authorize), prefix="/api/v1")
+            app.include_router(
+                make_native_router(vault, authorize), prefix="/api/v1/native"
+            )
         with TestClient(app, base_url="http://test/api/v1/") as client:
             yield client
     finally:

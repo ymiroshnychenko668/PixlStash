@@ -13,6 +13,7 @@
 // uses (a sidebar refresh / a CHANGED_PICTURES → pictures_changed ws event),
 // wired from App.vue.
 
+import { isDeviceCatalog } from "../corvus/profile";
 import { ref, computed, onScopeDispose } from "vue";
 import { defineStore } from "pinia";
 import { getLockedMembers } from "../api/pictureSets";
@@ -104,6 +105,7 @@ export const useLockedSetsStore = defineStore("lockedSets", () => {
   }
 
   async function fetch() {
+    if (isDeviceCatalog) return;
     if (inFlight) {
       refetchQueued = true;
       return;

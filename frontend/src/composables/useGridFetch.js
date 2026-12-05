@@ -1,3 +1,4 @@
+import { isDeviceCatalog } from "../corvus/profile";
 import { ref, computed, nextTick } from "vue";
 import { isReadOnly } from "../utils/apiClient";
 import {
@@ -1662,6 +1663,19 @@ export function useGridFetch(
   }
 
   async function fetchAllPicturesCount() {
+    if (isDeviceCatalog) {
+      try {
+        const total = await getPictureCount();
+        const id = primarySelectedSetId.value;
+        const current = id ? await getPictureCount("set_id=" + id) : total;
+        totalAllPicturesCount.value = total.count;
+        totalAllPicturesCountLoaded.value = true;
+        totalCurrentCategoryCount.value = current.count;
+      } catch (e) {
+        console.warn("Could not read the catalog counts:", e);
+      }
+      return;
+    }
     try {
       const data = await getCharacterSummary(
         ALL_PICTURES_ID,

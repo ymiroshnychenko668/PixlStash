@@ -38,9 +38,6 @@ export default defineConfig({
     // "../pixlstash-main/..." — that resolves to a doubled, bogus path.
     outDir: '../pixlstash/frontend/dist',
     emptyOutDir: true,
-    rolldownOptions: {
-      input: { app: resolve(__dirname, "index.html"), corvus: resolve(__dirname, "corvus.html") },
-    },
     chunkSizeWarningLimit: 1024,
   },
   server: {

@@ -4,6 +4,7 @@ import argparse
 from html import escape
 from contextlib import ExitStack, contextmanager
 import os
+import re
 from pathlib import Path
 import sqlite3
 from urllib.parse import urlencode
@@ -18,8 +19,14 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
-from pixlstash.corvus.gallery import make_gallery_router, read_set
-from pixlstash.corvus.identity import IdentityProvider, Settings, workspace_library
+from pixlstash.corvus.gallery import make_gallery_router, read_asset, read_set
+from pixlstash.corvus.identity import (
+    LIBRARY_UUID,
+    IdentityProvider,
+    Settings,
+    local_gallery_return,
+)
+from pixlstash.corvus.native import make_native_router
 from pixlstash.corvus.pinterest import create_pinterest_router
 from pixlstash.corvus.publication import create_publication_router
 from pixlstash.corvus.updates import register_updates
@@ -37,6 +44,9 @@ def create_app(vault, identity, state_dir, frontend=None):
     register_updates(app, identity)
     app.include_router(
         create_publication_router(vault, identity.publisher), prefix="/api/v1"
+    )
+    app.include_router(
+        make_native_router(vault, identity.authorize), prefix="/api/v1/native"
     )
     app.include_router(make_gallery_router(vault, identity.authorize), prefix="/api/v1")
     app.include_router(
@@ -93,35 +103,87 @@ def create_app(vault, identity, state_dir, frontend=None):
     @app.get("/")
     @app.get("/set/{set_id:int}")
     def gallery(request: Request, set_id: int | None = None):
+        query = request.query_params
+        parent = settings.workspace_origin
+        if "parentOrigin" in query:
+            if (
+                query.getlist("embed") != ["1"]
+                or len(query.getlist("parentOrigin")) != 1
+                or query["parentOrigin"] not in settings.parents
+            ):
+                raise HTTPException(400, "Invalid embedding origin")
+            parent = query["parentOrigin"]
         try:
             access = identity.authorize(request)
         except HTTPException as error:
             if error.status_code == 401 and not request.headers.get("Authorization"):
-                if (
-                    settings.workspace_origin
-                    and request.headers.get("sec-fetch-dest") == "iframe"
-                ):
+                if parent and request.headers.get("sec-fetch-dest") == "iframe":
                     return HTMLResponse(
                         '<!doctype html><html data-workspace-origin="'
-                        + escape(settings.workspace_origin, quote=True)
+                        + escape(parent, quote=True)
                         + '"><head><meta charset="utf-8"><title>PixlStash</title></head>'
                         '<body><script src="/auth/workspace.js"></script></body></html>',
                         status_code=401,
                     )
-                path = request.url.path
-                library = workspace_library(request)
-                if library is not None:
-                    path += "?" + urlencode({"workspaceLibraryId": library})
+                fields = {
+                    "workspaceLibraryId",
+                    "attemptRef",
+                    "assetId",
+                    "readonly",
+                    "embed",
+                    "parentOrigin",
+                    "returnTo",
+                    "overlay",
+                    "filters",
+                }
+                params = [(k, v) for k, v in query.multi_items() if k in fields]
+                path = local_gallery_return(
+                    request.url.path + ("?" + urlencode(params) if params else ""),
+                    settings,
+                )
                 return RedirectResponse(
                     "/auth/login?" + urlencode({"return_to": path}), 303
                 )
             raise
-        if set_id is not None:
+        profile = '<meta name="pixlstash-profile" content="corvus">'
+        if query.get("embed") == "1" and parent:
+            profile += (
+                '<meta name="pixlstash-parent-origin" content="'
+                + escape(parent, quote=True)
+                + '">'
+            )
+        if "assetId" in query:
+            if len(query.getlist("assetId")) != 1 or not re.fullmatch(
+                LIBRARY_UUID, query["assetId"]
+            ):
+                raise HTTPException(404, "Asset not found")
+            card = read_asset(vault, access, query["assetId"], set_id)
+            profile += f'<meta name="pixlstash-picture-id" content="{int(card["id"])}">'
+        elif set_id is not None:
             read_set(vault, access, set_id)
-        html = frontend / "corvus.html"
+        html = frontend / "index.html"
         if not html.is_file():
             raise HTTPException(503, "Build the PixlStash frontend")
-        return FileResponse(html, media_type="text/html")
+        return HTMLResponse(
+            html.read_text(encoding="utf-8").replace("<head>", "<head>" + profile, 1)
+        )
+
+    # Public assets compiled with the official UI. The vault is never a static mount.
+    @app.get("/{name}")
+    def public_asset(name: str):
+        if (
+            name
+            not in {
+                "favicon.ico",
+                "Logo.png",
+                "Empty.png",
+                "EmptyTrash.png",
+                "Watermark.png",
+            }
+            or not (frontend / name).is_file()
+        ):
+            raise HTTPException(404)
+        return FileResponse(frontend / name)
 
     if (frontend / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=frontend / "assets"))

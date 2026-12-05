@@ -289,6 +289,7 @@ import { useEntityListsStore } from "../../stores/useEntityListsStore";
 import { useSelectionStore } from "../../stores/useSelectionStore";
 import { ancestorsOf } from "../../utils/setTree.js";
 import { errorDetail } from "../../utils/apiError";
+import { isDeviceCatalog } from "../../corvus/profile";
 import { API_BASE_URL } from "../../utils/apiClient";
 import Tooltip from "./Tooltip.vue";
 const props = defineProps({
@@ -314,6 +315,7 @@ const props = defineProps({
   // menu open with every row unchecked and every click a no-op. Vue warns for a
   // missing REQUIRED prop; it says nothing about an unknown attribute. Face
   // mode has no subject list and passes `[]`.
+  catalogLibrary: { type: String, default: null },
   subjectIds: { type: Array, required: true },
   // Membership supplied by the host: `item.key -> Set<string>` of subject ids.
   //
@@ -640,7 +642,7 @@ const normalisedIdsKey = computed(() => normalisedPictureIds.value.join("|"));
 const items = computed(() => {
   if (isSet.value) {
     return entityLists.pictureSets
-      .filter((s) => !s?.reference_character)
+      .filter((s) => !s?.reference_character && (!isDeviceCatalog || (s.personal && s.libraryId === props.catalogLibrary)))
       .map((s) => ({
         id: s.id,
         key: String(s.id),
@@ -1129,7 +1131,7 @@ async function readSetMembers(ids) {
  * a host that cannot create the set (the block's reason to exist).
  */
 async function soleSelectionPerson(ids) {
-  if (viewPersonId.value != null || !props.allowCreate) return null;
+  if (isDeviceCatalog || viewPersonId.value != null || !props.allowCreate) return null;
   try {
     const data = (await getCharacterMembership(ids)) ?? {};
     const people = Object.entries(data.character_assignments ?? {}).filter(

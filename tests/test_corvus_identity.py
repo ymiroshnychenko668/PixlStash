@@ -1,7 +1,10 @@
+from html.parser import HTMLParser
+from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 import base64
 import hashlib
+import os
 import sqlite3
 import time
 
@@ -17,7 +20,7 @@ from pixlstash.database import VaultDatabase
 
 
 @pytest.fixture
-def device(tmp_path, monkeypatch):
+def device(tmp_path, monkeypatch, request):
     settings = auth.Settings(
         "https://id.example/realms/media",
         "pixlstash",
@@ -60,9 +63,13 @@ def device(tmp_path, monkeypatch):
     db = VaultDatabase(str(tmp_path / "vault.db"))
     vault = SimpleNamespace(db=db, image_root=tmp_path, library_uuid="vault")
     try:
-        frontend = tmp_path / "frontend"
-        frontend.mkdir()
-        (frontend / "corvus.html").write_text("<main>Gallery</main>")
+        frontend = None
+        if getattr(request, "param", None) != "built":
+            frontend = tmp_path / "frontend"
+            frontend.mkdir()
+            (frontend / "index.html").write_text(
+                "<html><head></head><body></body></html>"
+            )
         app = create_app(vault, oidc, tmp_path, frontend)
         with TestClient(
             app, base_url=settings.origin, follow_redirects=False
@@ -70,6 +77,59 @@ def device(tmp_path, monkeypatch):
             yield client, oidc, signed, store
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("device", ["built"], indirect=True)
+def test_authorized_documents_serve_the_built_pixlstash_entry(device, monkeypatch):
+    from tests.test_corvus_publication import provision
+
+    client, oidc, signed, _ = device
+    dist = Path(__file__).resolve().parents[1] / "pixlstash" / "frontend" / "dist"
+    index = dist / "index.html"
+    if not index.is_file() and os.getenv("GITHUB_WORKFLOW") != "Corvus device catalog":
+        pytest.skip("Build the Vue frontend to check its entry module")
+    assert index.is_file(), "The device catalog build must produce the native index"
+
+    class ModuleScripts(HTMLParser):
+        def __init__(self, html):
+            super().__init__()
+            self.sources = []
+            self.feed(html)
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "script" and attrs.get("type") == "module":
+                self.sources.append(attrs["src"])
+
+    expected = ModuleScripts(index.read_text(encoding="utf-8")).sources
+    assert expected and all(src.startswith("/assets/") for src in expected)
+    with TestClient(
+        client.app,
+        base_url=oidc.settings.origin + "/api/v1/",
+        headers={"Authorization": "Bearer publisher"},
+    ) as publisher:
+        collection = provision(publisher, "fixture-library")
+    monkeypatch.setattr(
+        auth,
+        "remote",
+        lambda *a, **kw: {
+            "libraries": [{"libraryId": "fixture-library"}],
+            "assets": [],
+        },
+    )
+    viewer = {"Authorization": "Bearer " + signed()}
+    for path in ("/", f"/set/{collection}"):
+        document = client.request("GET", path, headers=viewer)
+        assert document.status_code == 200
+        assert 'name="pixlstash-profile" content="corvus"' in document.text
+        assert ModuleScripts(document.text).sources == expected
+    for src in expected:
+        response = client.request("GET", src)
+        assert (
+            response.status_code == 200
+            and "javascript" in response.headers["content-type"]
+        )
+        assert response.content == (dist / src.lstrip("/")).read_bytes()
 
 
 def test_vault_boundary_and_worker_decision(device, monkeypatch):
@@ -170,6 +230,127 @@ def test_vault_boundary_and_worker_decision(device, monkeypatch):
     assert (
         client.get("/api/v1/pinterest/status", headers=viewer).json()["enabled"]
         is False
+    )
+
+
+def test_native_document_and_media_intersect_worker_selection(device, monkeypatch):
+    from tests.test_corvus_gallery import publish
+    from tests.test_corvus_publication import provision
+
+    client, oidc, signed, _ = device
+    library = "11111111-1111-4111-8111-111111111111"
+    included = "22222222-2222-4222-8222-222222222222"
+    excluded = "33333333-3333-4333-8333-333333333333"
+    with TestClient(
+        client.app,
+        base_url=oidc.settings.origin + "/api/v1/",
+        headers={"Authorization": "Bearer publisher"},
+    ) as publisher:
+        device_set = provision(publisher, library)
+        first = publish(publisher, library, included, device_set)
+        second = publish(publisher, library, excluded, device_set)
+
+    ticket = signed(sub="subject")
+    bearer = {"Authorization": "Bearer " + ticket}
+    filters = '{"plm":{"project":["test"]}}'
+    requests = []
+
+    def worker(method, url, *, headers, **kwargs):
+        assert method == "GET" and headers == bearer
+        if url.endswith("/v1/access/catalog"):
+            return {
+                "libraries": [{"libraryId": library}],
+                "assets": [
+                    dict(
+                        assetId=aid,
+                        libraryId=library,
+                        vaultUuid="vault",
+                        pictureId=pid,
+                        version=1,
+                    )
+                    for aid, pid in ((included, first), (excluded, second))
+                ],
+            }
+        params = kwargs["params"]
+        requests.append((url, params))
+        assert params["filters"] == filters
+        # Worker can return additional records which have no publication in this vault.
+        start = params["offset"]
+        return {
+            "items": [{"id": "not-in-vault" if start == 0 else included}],
+            "offset": start,
+            "total": 2,
+        }
+
+    monkeypatch.setattr(auth, "remote", worker)
+    scope = {"workspaceLibraryId": library, "attemptRef": "print-1", "filters": filters}
+    doc = f"/set/{device_set}"
+    res = client.request(
+        "GET",
+        doc,
+        headers=bearer,
+        params={
+            **scope,
+            "assetId": included,
+            "readonly": "1",
+            "embed": "1",
+            "parentOrigin": "https://host.example",
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert 'name="pixlstash-profile" content="corvus"' in res.text
+    assert f'name="pixlstash-picture-id" content="{first}"' in res.text
+    assert 'name="pixlstash-parent-origin" content="https://host.example"' in res.text
+    assert [params["offset"] for _, params in requests] == [0, 1]
+    assert all(
+        url.endswith(f"/v1/libraries/{library}/assets")
+        and params["attemptRef"] == "print-1"
+        for url, params in requests
+    )
+    assert (
+        client.request(
+            "GET", doc, headers=bearer, params={**scope, "assetId": excluded}
+        ).status_code
+        == 404
+    )
+    for url in (
+        f"/api/v1/native/pictures/thumbnails/{second}.webp",
+        f"/api/v1/native/pictures/{second}.png",
+        f"/api/v1/native/pictures/{second}/metadata",
+    ):
+        assert (
+            client.request("GET", url, headers=bearer, params=scope).status_code == 404
+        )
+    assert (
+        client.request(
+            "GET",
+            "/api/v1/native/pictures/count",
+            headers=bearer,
+            params={"filters": filters},
+        ).json()["count"]
+        == 1
+    )
+    assert requests[-1][0].endswith("/v1/workspace/assets")
+    assert (
+        client.request(
+            "GET", "/", headers=bearer, params={"attemptRef": "print-1"}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.request(
+            "GET", "/", headers=bearer, params={"filters": "garbled"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.request(
+            "GET",
+            "/",
+            headers=bearer,
+            params={"embed": "1", "parentOrigin": "https://unlisted.example"},
+        ).status_code
+        == 400
     )
 
 
@@ -334,6 +515,22 @@ def test_catalog_rechecks_session_when_worker_answers(
 @pytest.mark.parametrize(
     "return_to",
     [
+        {"returnTo": "https://host.example/workspace/pixlstash"},
+        {"returnTo": "https://host.example/workspace/pixlstash?readonly=1"},
+        {
+            "return_to": "/set/2?"
+            + urlencode(
+                {
+                    "workspaceLibraryId": "01234567-89ab-cdef-0123-456789abcdef",
+                    "attemptRef": "mill-1",
+                    "assetId": "11234567-89ab-cdef-0123-456789abcdef",
+                    "filters": '{"plm":{"project":["test"]}}',
+                    "readonly": "1",
+                    "embed": "1",
+                    "parentOrigin": "https://host.example",
+                }
+            )
+        },
         {"return_to": "/set/2"},
         {"return_to": "/set/2?workspaceLibraryId=01234567-89ab-cdef-0123-456789abcdef"},
         {

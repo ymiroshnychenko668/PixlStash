@@ -10,6 +10,7 @@
 // region and draws min/maximize/close on non-mac platforms (macOS keeps its
 // native traffic lights). All desktop calls go through
 // `window.pixlstashDesktop?.…`, so they no-op in a browser.
+import { isDeviceCatalog } from "../corvus/profile";
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useVersionCheck } from "../composables/useVersionCheck";
@@ -125,7 +126,7 @@ const workspaces = computed(() => {
       // open. The sidebar clears it when the shelf opens.
       news: modelShelfStore.unseenArrivals && !isReadOnly.value,
     },
-  ].map((workspace) => ({ ...workspace, current: workspace.id === current }));
+  ].filter((workspace) => !isDeviceCatalog || workspace.id === "media").map((workspace) => ({ ...workspace, current: workspace.id === current }));
 });
 
 /** The current segment stays put: it names where you are, it is not a reset. */
@@ -298,6 +299,7 @@ const close = () => desktop?.windowClose?.();
       />
       <TitleBarTasks v-if="!isReadOnly" />
       <AppBarButton
+        v-if="!isDeviceCatalog"
         class="titlebar-settings"
         icon="cog-outline"
         tooltip="Settings"

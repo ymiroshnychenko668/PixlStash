@@ -136,7 +136,7 @@
         <Tooltip :text="pasteTooltip" activator="parent" :describe="false" />
         <v-icon size="16">mdi-clipboard-outline</v-icon>
       </button>
-      <span v-if="!readOnly" class="rail-split">
+      <span v-if="!readOnly && !isDeviceCatalog" class="rail-split">
         <button
           class="rail-ib"
           type="button"
@@ -301,7 +301,7 @@
               }"
               :style="chipStyle(t)"
               :data-tag="t.name"
-              :draggable="readOnly ? undefined : 'true'"
+              :draggable="readOnly || isDeviceCatalog ? undefined : 'true'"
               @dragstart="onDragStart('applied', t.name, $event)"
               @dragend="onDragEnd"
               @contextmenu="onAppliedContextMenu(t, $event)"
@@ -342,7 +342,7 @@
                 >, on {{ t.count }} of {{ totalWithTagData }}</span
               >
               <button
-                v-if="!readOnly"
+                v-if="!readOnly && canRemove(t)"
                 class="rail-chip__x"
                 type="button"
                 :aria-label="removeLabel(t)"
@@ -441,7 +441,7 @@
               'rail-chip--selected': isSelected(p.tag),
             }"
             :data-tag="p.tag"
-            :draggable="readOnly ? undefined : 'true'"
+            :draggable="readOnly || isDeviceCatalog ? undefined : 'true'"
             @dragstart="onDragStart('rejected', p.tag, $event)"
             @dragend="onDragEnd"
             @contextmenu="onChipContextMenu(p.tag, $event)"
@@ -523,7 +523,7 @@
           <span class="ctx-icon" aria-hidden="true"></span>
           <span class="ctx-label-text">Select all in group</span>
         </button>
-        <template v-if="!readOnly">
+        <template v-if="!readOnly && !isDeviceCatalog">
           <div class="ctx-sep" role="separator"></div>
           <div class="ctx-submenu-wrap" @mouseenter="openSub">
             <button
@@ -642,6 +642,7 @@ const listSerial = { n: 0 };
 </script>
 
 <script setup>
+import { catalogPersonalEdits, isDeviceCatalog } from "../../corvus/profile";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { isReadOnly, newOperationBatchId } from "../../utils/apiClient";
 import { listTags } from "../../api/tags";
@@ -719,7 +720,7 @@ const showGroups = computed(
   () => showTabs.value && tagGroups.railView === "groups",
 );
 
-const readOnly = computed(() => isReadOnly.value || props.locked);
+const readOnly = computed(() => (isReadOnly.value && !catalogPersonalEdits) || props.locked);
 const pictureIds = computed(() =>
   props.ids.map(Number).filter((id) => Number.isFinite(id) && id > 0),
 );
@@ -758,6 +759,7 @@ const {
 const anomalies = ref(anomalyCache.tags);
 
 async function fetchAnomalies() {
+  if (isDeviceCatalog) return;
   if (Date.now() - anomalyCache.fetchedAt < 30_000) return;
   try {
     // A READ share session cannot read the whole config, so it asks the
@@ -967,13 +969,15 @@ const isDragSource = (from, name) =>
 async function removeAndReject(...tags) {
   const batchId = newOperationBatchId();
   for (const t of tags) {
+    if (!canRemove(t)) continue;
     await removeTagFromAll(t, { batchId });
-    await rejectTagOnAll(t, { batchId });
+    if (!isDeviceCatalog) await rejectTagOnAll(t, { batchId });
   }
 }
 
 /** A part-tinted chip's click adds it to the rest of the selection. */
-const addsToRest = (t) => !readOnly.value && t.count < totalWithTagData.value;
+const canRemove = (t) => !isDeviceCatalog || [...t.tagsByImageId.values()].some(id => id != null);
+const addsToRest = (t) => !readOnly.value && canRemove(t) && t.count < totalWithTagData.value;
 
 function chipTip(t) {
   if (many.value) {
@@ -1690,7 +1694,7 @@ watch(
 onMounted(() => {
   fetchAnomalies();
   // The map answers nothing to a read share session: the rail stays a list.
-  void tagGroups.fetch();
+  if (!isDeviceCatalog) void tagGroups.fetch();
   // A drop label counts the library's pictures per tag.
   if (!isReadOnly.value) void fetchLibrary();
   if (props.autofocus) focus();

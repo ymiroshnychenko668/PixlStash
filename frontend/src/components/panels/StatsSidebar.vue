@@ -18,6 +18,7 @@ import Tooltip from "../widgets/Tooltip.vue";
 import LightboxRecipePanel from "../views/LightboxRecipePanel.vue";
 import { getPictureRecipe } from "../../api/comfyui";
 import { getPictureStats } from "../../api/pictures";
+import { catalogSetId, isDeviceCatalog } from "../../corvus/profile";
 import { isReadOnly } from "../../utils/apiClient";
 import { formatUserDate } from "../../utils/utils.js";
 import { recipeForPanel } from "../../utils/pictureRecipe.js";
@@ -271,7 +272,7 @@ const runDialogStore = useRunDialogStore();
 // Read only while the rail shows the picture: a shut rail or the lightbox
 // over it (which reads its own) costs no read per selection change.
 const recipePictureId = computed(() =>
-  sidebarStore.statsOpen && !props.covered ? oneId.value : null,
+  !isDeviceCatalog && sidebarStore.statsOpen && !props.covered ? oneId.value : null,
 );
 watch(
   recipePictureId,
@@ -430,7 +431,7 @@ function buildQueryParams() {
     !isSetOverlap &&
     selectionStore.selectedSet != null &&
     selectionStore.selectedSet !== ""
-      ? Number(selectionStore.selectedSet)
+      ? (isDeviceCatalog ? catalogSetId : Number(selectionStore.selectedSet))
       : null;
   const normalizedCharIds = Array.isArray(selectionStore.selectedCharacterIds)
     ? selectionStore.selectedCharacterIds

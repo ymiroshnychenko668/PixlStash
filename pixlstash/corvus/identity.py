@@ -4,6 +4,7 @@ import base64
 from dataclasses import dataclass, field
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -107,15 +108,26 @@ def workspace_library(request):
     return values[0]
 
 
+def valid_filters(value):
+    try:
+        return isinstance(json.loads(value), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
 def workspace_return(target, origin):
     route = "/workspace/pixlstash"
-    if not origin or not target.startswith(origin + route + "?") or "#" in target:
+    if (
+        not origin
+        or (target != origin + route and not target.startswith(origin + route + "?"))
+        or "#" in target
+    ):
         raise HTTPException(400, "Invalid workspace return")
     try:
         pairs = parse_qsl(
             urlsplit(target).query,
             strict_parsing=True,
-            max_num_fields=2,
+            max_num_fields=5,
             keep_blank_values=True,
         )
     except ValueError:
@@ -125,15 +137,74 @@ def workspace_return(target, origin):
     attempt = values.get("attemptRef", "")
     if (
         len(values) != len(pairs)
-        or values.keys() - {"libraryId", "attemptRef"}
-        or not re.fullmatch(LIBRARY_UUID, library)
+        or values.keys() - {"libraryId", "attemptRef", "assetId", "readonly", "filters"}
+        or ("libraryId" in values and not re.fullmatch(LIBRARY_UUID, library))
+        or ("assetId" in values and not re.fullmatch(LIBRARY_UUID, values["assetId"]))
+        or ("readonly" in values and values["readonly"] != "1")
+        or ("filters" in values and not valid_filters(values["filters"]))
         or (
             "attemptRef" in values
-            and (not attempt or len(attempt) > 512 or not attempt.isprintable())
+            and (
+                not library
+                or not attempt
+                or len(attempt) > 200
+                or not attempt.isprintable()
+            )
         )
     ):
         raise HTTPException(400, "Invalid workspace context")
-    return origin + route + "?" + urlencode(pairs)
+    return origin + route + ("?" + urlencode(pairs) if pairs else "")
+
+
+def local_gallery_return(target, settings):
+    """Keep only local, typed gallery deep links across the OIDC round trip."""
+    path, _, query = target.partition("?")
+    if not re.fullmatch(r"/(?:set/[1-9][0-9]*)?", path):
+        raise HTTPException(400, "Invalid return path")
+    try:
+        pairs = parse_qsl(
+            query, strict_parsing=True, keep_blank_values=True, max_num_fields=9
+        )
+    except ValueError:
+        raise HTTPException(400, "Invalid gallery query") from None
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise HTTPException(400, "Ambiguous gallery query")
+    for key, value in pairs:
+        if key in {"assetId", "workspaceLibraryId"}:
+            valid = re.fullmatch(LIBRARY_UUID, value)
+        elif key == "attemptRef":
+            valid = (
+                "workspaceLibraryId" in values
+                and value.isprintable()
+                and 0 < len(value) <= 200
+            )
+        elif key in {"readonly", "embed"}:
+            valid = value == "1"
+        elif key == "filters":
+            valid = valid_filters(value)
+        elif key == "parentOrigin":
+            valid = values.get("embed") == "1" and value in settings.parents
+        elif key == "overlay":
+            valid = re.fullmatch(r"[1-9][0-9]{0,18}", value)
+        elif key == "returnTo":
+            workspace_return(value, settings.workspace_origin)
+            valid = True
+        else:
+            valid = False
+        if not valid:
+            raise HTTPException(400, "Invalid gallery query")
+    return path + ("?" + urlencode(pairs) if pairs else "")
+
+
+class AssetSummary(BaseModel):
+    id: str
+
+
+class AssetPage(BaseModel):
+    items: list[AssetSummary]
+    total: int = Field(ge=0)
+    offset: int = Field(ge=0)
 
 
 @dataclass(frozen=True)
@@ -174,11 +245,15 @@ class Decision(BaseModel):
     assets: list[Asset]
 
 
-def remote(method, url, **kwargs):
+def remote(method, url, *, scoped_resource=False, **kwargs):
     try:
         result = requests.request(
             method, url, timeout=(2, 5), allow_redirects=False, **kwargs
         )
+        if scoped_resource and result.status_code == 400:
+            raise HTTPException(400, "Invalid catalog context")
+        if scoped_resource and result.status_code in (403, 404):
+            raise HTTPException(404, "Media context not found")
         if result.status_code in (400, 401, 403):
             raise HTTPException(403 if result.status_code == 403 else 401)
         if result.status_code != 200:
@@ -299,14 +374,57 @@ class IdentityProvider:
             if library not in libraries:
                 raise HTTPException(404, "Library not found")
             libraries = frozenset({library})
+        attempts = request.query_params.getlist("attemptRef")
+        filters = request.query_params.getlist("filters")
+        context = {}
+        if attempts:
+            if (
+                len(attempts) != 1
+                or not library
+                or not (0 < len(attempts[0]) <= 200 and attempts[0].isprintable())
+            ):
+                raise HTTPException(404, "Attempt not found")
+            context["attemptRef"] = attempts[0]
+        if filters:
+            if len(filters) != 1 or not valid_filters(filters[0]):
+                raise HTTPException(400, "Invalid filters")
+            context["filters"] = filters[0]
+        matching_assets = (
+            self.context_assets(user, library, context) if context else None
+        )
         assets = tuple(
             (a.assetId, a.libraryId, a.pictureId, a.version)
             for a in decision.assets
-            if a.vaultUuid == self.settings.vault_uuid and a.libraryId in libraries
+            if a.vaultUuid == self.settings.vault_uuid
+            and a.libraryId in libraries
+            and (matching_assets is None or a.assetId in matching_assets)
         )
         # Logout or account switching can finish while the Worker is answering.
         self.check_session(request, user)
         return Scope(user.iss, user.sub, user.sid, libraries, assets)
+
+    def context_assets(self, user, library, context):
+        base = "/v1/libraries/" + library if library else "/v1/workspace"
+        ids = set()
+        offset = 0
+        while True:
+            raw = remote(
+                "GET",
+                self.settings.worker + base + "/assets",
+                headers={"Authorization": f"Bearer {user.token}"},
+                scoped_resource=True,
+                params={**context, "offset": offset, "limit": 500},
+            )
+            try:
+                page = AssetPage.model_validate(raw)
+            except ValueError:
+                raise HTTPException(503, "Invalid media selection") from None
+            if offset != page.offset or (not page.items and offset < page.total):
+                raise HTTPException(503, "Invalid media page")
+            ids.update(item.id for item in page.items)
+            offset += len(page.items)
+            if offset >= page.total:
+                return ids
 
     def publisher(self, request: Request):
         supplied = request.headers.get("Authorization", "").encode()
@@ -337,11 +455,8 @@ class IdentityProvider:
                 if "return_to" in request.query_params:
                     raise HTTPException(400, "Ambiguous return target")
                 return_to = workspace_return(returnTo, self.settings.workspace_origin)
-            elif not re.fullmatch(
-                rf"/(?:set/[1-9][0-9]*)?(?:\?workspaceLibraryId={LIBRARY_UUID})?",
-                return_to,
-            ):
-                raise HTTPException(400, "Invalid return path")
+            else:
+                return_to = local_gallery_return(return_to, self.settings)
             state, browser, nonce, verifier = (
                 secrets.token_urlsafe(32) for _ in range(4)
             )

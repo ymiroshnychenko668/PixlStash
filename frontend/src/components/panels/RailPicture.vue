@@ -39,7 +39,7 @@
       <!-- The same strip as the grid tile: five stars, a hairline, the heart.
            It rates and favourites through the grid's own paths (App.vue), so
            the tile and the rail cannot disagree. -->
-      <div class="rail-picture__strip">
+      <div v-if="!isDeviceCatalog" class="rail-picture__strip">
         <StarRatingOverlay
           :score="score"
           :readonly="readonly"
@@ -58,6 +58,7 @@
         draggable="false"
       />
       <div
+        v-if="!isDeviceCatalog"
         class="rail-faces"
         :class="{
           'rail-faces--compact': compact,
@@ -227,6 +228,7 @@
 
 <script setup>
 import { computed, ref, useId, watch } from "vue";
+import { isDeviceCatalog } from "../../corvus/profile";
 import { isReadOnly } from "../../utils/apiClient";
 import {
   openPictureLocation,

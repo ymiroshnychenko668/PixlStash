@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { isDeviceCatalog, catalogSetUrl, catalogRouteFields } from "../corvus/profile";
 import App from "../App.vue";
 
 // All authenticated app views are served by the same App component.
@@ -110,9 +111,42 @@ const routes = [
   { path: "/:pathMatch(.*)*", redirect: "/" },
 ];
 
+if (isDeviceCatalog) {
+  const url = new URL(location.href);
+  const resolvedPicture = document.querySelector('meta[name="pixlstash-picture-id"]')?.content;
+  if (url.searchParams.has("assetId") && /^[1-9]\d*$/.test(resolvedPicture ?? "")) {
+    url.searchParams.set("overlay", resolvedPicture);
+    history.replaceState(history.state, "", url);
+  }
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes,
 });
+
+if (isDeviceCatalog) {
+  router.beforeEach((to, from) => {
+    if (to.name !== "set" && to.name !== "all-pictures") return false;
+    if (!from.name) return;
+    if (to.path !== from.path) {
+      window.location.assign(catalogSetUrl(to.params.id));
+      return false;
+    }
+    // Opening and closing the native Lightbox edits its own route query.
+    const query = { ...to.query };
+    for (const key of catalogRouteFields) {
+      if (from.query[key] !== undefined) query[key] = from.query[key];
+    }
+    if (from.query.assetId && query.overlay === from.query.overlay) {
+      query.assetId = from.query.assetId;
+    } else {
+      delete query.assetId;
+    }
+    if (Object.keys({ ...to.query, ...query }).some(key => query[key] !== to.query[key])) {
+      return { path: to.path, query, hash: to.hash, replace: true };
+    }
+  });
+}
 
 export default router;

@@ -47,6 +47,7 @@
 //     is attacker-controllable and is echo-matching only (integration
 //     _architecture.md §8.1).
 
+import { isDeviceCatalog } from "../corvus/profile";
 import { computed, onScopeDispose, ref } from "vue";
 import { defineStore } from "pinia";
 import { listCharacters } from "../api/characters";
@@ -139,6 +140,7 @@ export const useEntityListsStore = defineStore("entityLists", () => {
    * @returns {boolean}
    */
   function canFetch(kind) {
+    if (isDeviceCatalog) return kind === "sets";
     if (kind !== "projects") return true;
     const resourceType = sessionContext.value?.resource_type;
     return !(

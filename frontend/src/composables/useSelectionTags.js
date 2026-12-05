@@ -1,3 +1,4 @@
+import { isDeviceCatalog } from "../corvus/profile";
 import { computed, ref } from "vue";
 import { newOperationBatchId } from "../utils/apiClient";
 import {
@@ -114,6 +115,7 @@ export function useSelectionTags(selectedIds, { onApplied = () => {} } = {}) {
   }
 
   async function fetchSelectedImagePredictions() {
+    if (isDeviceCatalog) return;
     const ids = pictureIds().slice(0, MAX_TAG_FETCH);
     const mine = (predictionRead += 1);
     // One picture reads every status: its accepted predictions are the

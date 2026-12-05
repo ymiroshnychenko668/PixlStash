@@ -138,9 +138,10 @@
               label="Add to set"
               key-hint="S"
               float-menu
-              allow-create
+              :allow-create="!isDeviceCatalog || !!catalogLibrary"
+              :catalog-library="catalogLibrary"
               :subject-ids="selectedImageIds"
-              :disabled="!!groupingLockReason"
+              :disabled="!!groupingLockReason || (isDeviceCatalog && !catalogLibrary)"
               :locked-set-ids="lockedSetsStore.lockedSetIds"
               @added="$emit('added-to-set', $event)"
               @create="$emit('create-set', $event)"
@@ -150,7 +151,7 @@
         <!-- Export: the zip or folder export of the selection. A whole view
              is Ctrl+A, then this. -->
         <v-menu
-          v-if="selectedCount > 0"
+          v-if="selectedCount > 0 && !isDeviceCatalog"
           v-model="exportStore.exportMenuOpen"
           :close-on-content-click="false"
           location="top"
@@ -232,6 +233,7 @@
           }}</span>
         </AppBarButton>
         <v-menu
+          v-if="!isDeviceCatalog"
           v-model="selectionMenuOpen"
           :close-on-content-click="false"
           location="top end"
@@ -308,6 +310,7 @@
              side by side, one of them destructive, is the adjacency this pill
              can least afford. -->
         <AppBarButton
+          v-if="!isDeviceCatalog"
           class="delete-btn"
           shape="round"
           data-verb="scrapheap"
@@ -334,6 +337,7 @@
 <script setup>
 import { withRef } from "../../utils/withRef.js";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { catalogPersonalEdits, isDeviceCatalog } from "../../corvus/profile";
 import { isReadOnly } from "../../utils/apiClient";
 import { useGenStackPrefsStore } from "../../stores/useGenStackPrefsStore";
 import { useUpscaleStore } from "../../stores/useUpscaleStore";
@@ -377,6 +381,7 @@ const props = defineProps({
    */
   compact: { type: Boolean, default: false },
   scrapheapPicturesId: { type: String, required: true },
+  catalogLibrary: { type: String, default: null },
   selectedImageIds: { type: Array, default: () => [] },
   selectedMediaSupport: {
     type: Object,
@@ -761,7 +766,7 @@ function handlePluginMenuEsc(event) {
 // put the caret in its tag field.
 const sidebarStore = useSidebarStore();
 const showTagControls = computed(
-  () => props.selectedCount > 0 && !isScrapheapView.value && !isReadOnly.value,
+  () => props.selectedCount > 0 && !isScrapheapView.value && (!isReadOnly.value || catalogPersonalEdits),
 );
 
 function openTagInput() {

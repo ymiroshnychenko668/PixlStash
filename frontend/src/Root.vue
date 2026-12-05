@@ -2,7 +2,8 @@
   <div>
     <div v-if="isChecking" class="root-loading" />
     <template v-else>
-      <LoginScreen v-if="!isAuthenticated" :tokenError="tokenError" />
+      <p v-if="isDeviceCatalog && !isAuthenticated" role="alert">Catalog access unavailable. <a href="">Retry</a></p>
+      <LoginScreen v-else-if="!isAuthenticated" :tokenError="tokenError" />
       <RouterView v-else />
     </template>
   </div>
@@ -10,6 +11,8 @@
 
 <script setup>
 import { onMounted, ref } from "vue";
+import { isDeviceCatalog } from "./corvus/profile";
+import { useCatalogSession } from "./corvus/useCatalogSession";
 import { RouterView } from "vue-router";
 import {
   activateShareToken,
@@ -24,7 +27,10 @@ import { markEnd, markStart } from "./utils/perfMarks";
 const isChecking = ref(true);
 const tokenError = ref(null);
 
+useCatalogSession(isChecking);
+
 onMounted(async () => {
+  if (isDeviceCatalog) return;
   // This gate blocks App.vue from rendering at all until it resolves, so its
   // cost is pure "blank screen" time - see the boot-breakdown report.
   markStart("pixlstash:auth-check");

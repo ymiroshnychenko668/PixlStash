@@ -23,6 +23,7 @@
 //     from the URL (`scopeProjectToSession`, issue #717). Parsing stays pure;
 //     the narrowing happens in `applyRoute`, between the parse and the write.
 
+import { isDeviceCatalog } from "../corvus/profile";
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 
@@ -385,7 +386,7 @@ function scopeSetsToSession(view, ctx) {
   }
 
   const ownSetIds =
-    resourceType === "picture_set" ? [Number(ctx.resource_id)] : [];
+    resourceType === "picture_set" ? [isDeviceCatalog ? ctx.resource_id : Number(ctx.resource_id)] : [];
   view.selectedSet = ownSetIds[0] ?? null;
   view.selectedSetIds = ownSetIds;
   return view;

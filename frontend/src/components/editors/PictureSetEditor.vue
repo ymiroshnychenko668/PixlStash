@@ -2,7 +2,7 @@
   <AppDialog
     :open="open"
     :title="dialogTitle"
-    size="lg"
+    :size="isDeviceCatalog ? 'sm' : 'lg'"
     @close="emit('close')"
   >
     <!-- Two columns rather than one tall stack, so the form stops outgrowing
@@ -22,7 +22,7 @@
          box have an intrinsic width around 570px; half of any dialog on the
          width ladder is narrower than that, and fitting it would mean cutting
          icon columns. It spans instead. -->
-    <div class="editor-body">
+    <div :class="{ 'editor-body': !isDeviceCatalog }">
       <div class="editor-col">
         <Tooltip :text="isLockedSet ? LOCK_REASON : ''">
           <template #activator="{ props: tipProps }">
@@ -39,7 +39,7 @@
             />
           </template>
         </Tooltip>
-        <Tooltip :text="isLockedSet ? LOCK_REASON : ''">
+        <Tooltip v-if="!isDeviceCatalog" :text="isLockedSet ? LOCK_REASON : ''">
           <template #activator="{ props: tipProps }">
             <AppTextarea
               v-bind="tipProps"
@@ -53,7 +53,7 @@
         </Tooltip>
       </div>
 
-      <div class="editor-col">
+      <div v-if="!isDeviceCatalog" class="editor-col">
         <Tooltip :text="isLockedSet ? LOCK_REASON : ''">
           <template #activator="{ props: tipProps }">
             <AppSelect
@@ -88,6 +88,7 @@
 
       <!-- Appearance row -->
       <div
+        v-if="!isDeviceCatalog"
         class="appearance-row editor-span"
         :class="{ 'appearance-row--locked': isLockedSet }"
       >
@@ -193,7 +194,7 @@
            what `v-if="props.open"` did. The id comes from the latched local
            copy for the same reason: the host nulls the prop on the way out. -->
       <AdapterTray
-        v-if="openCount > 0"
+        v-if="openCount > 0 && !isDeviceCatalog"
         :key="openCount"
         class="editor-span"
         entity-type="set"
@@ -241,6 +242,7 @@ import FieldLabel from "../widgets/FieldLabel.vue";
 import AdapterTray from "../widgets/AdapterTray.vue";
 import { errorDetail } from "../../utils/apiError";
 
+import { isDeviceCatalog } from "../../corvus/profile";
 import { API_BASE_URL } from "../../utils/apiClient";
 // Failures report through the notice surface instead of a blocking native
 // alert() (docs/design/notice-surface.md §1).
@@ -382,6 +384,10 @@ watch(
 
 async function submitSet() {
   if (!isValid.value) return;
+  if (isDeviceCatalog) {
+    await saveSetFromEditor({ name: localSet.value.name.trim(), libraryId: props.set.libraryId });
+    return;
+  }
   // A locked set only accepts an unlock: sending the other (unchanged, but
   // disabled) fields would 423 server-side. Send just id + locked so unticking
   // Locked and saving is the unlock path, and saving without unticking is a

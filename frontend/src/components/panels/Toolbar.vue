@@ -88,7 +88,7 @@
                  A user who reached for "Likeness Groups" here needs one line
                  telling them where the capability went, not a changelog. -->
             <div
-              v-if="dedupMigrationNotice.visible.value"
+              v-if="!isDeviceCatalog && dedupMigrationNotice.visible.value"
               class="tbm-section gb-sort-migration-note"
               data-testid="sort-migration-notice"
             >
@@ -292,7 +292,7 @@
               <span class="gb-size-value">{{ gbSizeLabel }}</span>
             </div>
 
-            <div class="tbm-section">
+            <div v-if="!isDeviceCatalog" class="tbm-section">
               <span class="tbm-label">Stacks</span>
               <div class="gb-stacks-actions">
                 <AppButton
@@ -314,7 +314,7 @@
               </div>
             </div>
 
-            <div class="tbm-section">
+            <div v-if="!isDeviceCatalog" class="tbm-section">
               <span class="tbm-label">Overlays</span>
               <div class="tbm-grid-3">
                 <button
@@ -429,6 +429,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useFilterStore } from "../../stores/useFilterStore";
 import { useSortStore } from "../../stores/useSortStore";
 import { useGridStore } from "../../stores/useGridStore";
+import { isDeviceCatalog } from "../../corvus/profile";
 import { useSearchStore } from "../../stores/useSearchStore";
 import { useSidebarStore } from "../../stores/useSidebarStore";
 import { useSelectionStore } from "../../stores/useSelectionStore";

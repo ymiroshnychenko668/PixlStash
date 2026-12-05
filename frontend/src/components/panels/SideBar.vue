@@ -1,4 +1,5 @@
 <script setup>
+import { catalogSetId, catalogSetUrl, catalogPersonalEdits, isDeviceCatalog, workspaceLibraryId } from "../../corvus/profile";
 import { withRef } from "../../utils/withRef.js";
 import {
   computed,
@@ -1300,7 +1301,22 @@ function newEntityProjectId(projectId) {
   return projectViewMode.value === "project" ? selectedProjectId.value : null;
 }
 
+const currentCatalogLibrary = computed(() => {
+  if (!isDeviceCatalog) return null;
+  const rows = pictureSets.value;
+  if (workspaceLibraryId) return workspaceLibraryId;
+  if (catalogSetId) return rows.find(s => s.id === catalogSetId)?.libraryId;
+  const libraries = new Set(rows.map(s => s.libraryId));
+  return libraries.size === 1 ? rows[0].libraryId : null;
+});
+
 function createSet(projectId = undefined) {
+  if (isDeviceCatalog) {
+    if (!catalogPersonalEdits || !currentCatalogLibrary.value) return;
+    setEditorSet.value = { libraryId: currentCatalogLibrary.value };
+    setEditorOpen.value = true;
+    return;
+  }
   const defaultProjectId = newEntityProjectId(projectId);
 
   // Rotate on from the newest set, skipping what the siblings already use.
@@ -1417,7 +1433,7 @@ const selectedCharacterObj = computed(() => {
 });
 
 const selectedSetObj = computed(() => {
-  const primarySetId =
+  const primarySetId = isDeviceCatalog ? catalogSetId :
     Array.isArray(selectionStore.selectedSetIds) &&
     selectionStore.selectedSetIds.length
       ? selectionStore.selectedSetIds[0]
@@ -1427,7 +1443,7 @@ const selectedSetObj = computed(() => {
 });
 
 const selectedSetIdSet = computed(
-  () =>
+  () => isDeviceCatalog ? new Set(catalogSetId ? [catalogSetId] : []) :
     new Set(
       (Array.isArray(selectionStore.selectedSetIds)
         ? selectionStore.selectedSetIds
@@ -1463,7 +1479,7 @@ const selectedProjectObj = computed(() =>
 // When the session is scoped to a specific resource type via a share token,
 // this reflects that type ('character', 'picture_set', 'project') or null.
 const scopedResourceType = computed(() =>
-  sessionContext.value?.scope === "READ"
+  isDeviceCatalog ? "picture_set" : sessionContext.value?.scope === "READ"
     ? (sessionContext.value?.resource_type ?? null)
     : null,
 );
@@ -1936,6 +1952,10 @@ function selectCharacter(id, label = null, event = null) {
 }
 
 function selectSet(setId, label = null, event = null) {
+  if (isDeviceCatalog) {
+    window.location.assign(catalogSetUrl(setId));
+    return;
+  }
   emit("select-character", null);
   const numericSetId = Number(setId);
   if (!Number.isFinite(numericSetId) || numericSetId <= 0) {
@@ -2801,6 +2821,10 @@ const isFavouritesRowActive = computed(
 );
 
 function selectAllMedia(favourites) {
+  if (isDeviceCatalog) {
+    window.location.assign(catalogSetUrl(null));
+    return;
+  }
   filterStore.favouriteOnlyFilter = favourites;
   chooseScope("any");
 }
@@ -3623,6 +3647,15 @@ function sidebarCountRequestKey() {
 
 async function fetchSidebarData() {
   const requestEpoch = (sidebarCountEpoch += 1);
+  if (isDeviceCatalog) {
+    try {
+      const { count } = await getPictureCount();
+      if (requestEpoch === sidebarCountEpoch) setCategoryCount(ALL_PICTURES_ID, count, false);
+    } catch (e) {
+      console.warn("Could not read the catalog count:", e);
+    }
+    return;
+  }
   // The per-character and per-project counts arrive ON the shared lists
   // (`include_counts`), so this pass has to hold those lists before it can read
   // a count off them, and before it can compute a request key that describes
@@ -3739,6 +3772,11 @@ async function fetchCharacters() {
 }
 
 function refreshSidebar(options = {}) {
+  if (isDeviceCatalog) {
+    fetchPictureSets();
+    fetchSidebarData();
+    return;
+  }
   if (options?.flashCounts) {
     flashCountsNextFetch.value = true;
   }
@@ -4816,7 +4854,7 @@ defineExpose({
           <!-- The places, then Review: every row the expanded list has above
                the switch, under the same conditions. -->
           <div
-            v-if="!scopedResourceType"
+            v-if="!scopedResourceType || isDeviceCatalog"
             :class="['sidebar-collapsed-row', { active: isAllMediaRowActive }]"
           >
             <button
@@ -4887,7 +4925,7 @@ defineExpose({
           <!-- Duplicates keeps its dock row so the count stays reachable when
                the sidebar is narrow; the badge is the only thing here that
                reports pending work. -->
-          <div :class="['sidebar-collapsed-row', { active: isDuplicatesView }]">
+          <div v-if="!isDeviceCatalog" :class="['sidebar-collapsed-row', { active: isDuplicatesView }]">
             <button
               type="button"
               :class="[
@@ -5088,7 +5126,7 @@ defineExpose({
         <div
           class="sidebar-tab-panel sidebar-media-list sidebar-nav-list"
         >
-          <template v-if="!scopedResourceType">
+          <template v-if="!scopedResourceType || isDeviceCatalog">
             <!-- A destination is a real <button>: keyboard reach and
                  Enter/Space activation come for free, and `aria-current`
                  is what tells a screen reader which one you are in. -->
@@ -5152,7 +5190,7 @@ defineExpose({
           </button>
 
           <!-- Review: the queues whose number goes down as you work. -->
-          <div class="sidebar-section-header" role="presentation">
+          <div v-if="!isDeviceCatalog" class="sidebar-section-header" role="presentation">
             <span class="sidebar-section-title">Review</span>
           </div>
           <!-- The Inbox: added within the chosen period, with no person and
@@ -5177,6 +5215,7 @@ defineExpose({
                be able to focus the row and read the title that explains why
                it is inert. The click guard stays. -->
           <button
+            v-if="!isDeviceCatalog"
             type="button"
             :class="[
               'sidebar-list-item',
@@ -5869,7 +5908,7 @@ defineExpose({
                   </button>
                   <span class="sidebar-section-title">Sets</span>
                   <span
-                    v-if="!isReadOnly"
+                    v-if="!isReadOnly || (catalogPersonalEdits && currentCatalogLibrary)"
                     class="sidebar-header-actions sidebar-move-to-project-wrap"
                   >
                     <button
@@ -7299,7 +7338,7 @@ defineExpose({
       <template v-if="sidebarCtxHeader === 'sets'">
         <button
           class="ctx-item"
-          :disabled="isReadOnly"
+          :disabled="isReadOnly && !(catalogPersonalEdits && currentCatalogLibrary)"
           @click="
             createSet();
             closeSidebarCtxMenu();

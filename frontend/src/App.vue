@@ -68,6 +68,8 @@ import TitleBar from "./components/TitleBar.vue";
 import PhotosImportDialog from "./components/io/PhotosImportDialog.vue";
 import RestoreConfirmDialog from "./components/widgets/RestoreConfirmDialog.vue";
 import TelemetryConsentDialog from "./components/dialogs/TelemetryConsentDialog.vue";
+import { isDeviceCatalog } from "./corvus/profile";
+import CatalogActions from "./corvus/CatalogActions.vue";
 import ImageGrid from "./components/views/ImageGrid.vue";
 import StatsSidebar from "./components/panels/StatsSidebar.vue";
 import WhatsChangedRail from "./components/panels/WhatsChangedRail.vue";
@@ -895,8 +897,8 @@ onMounted(async () => {
   markStart("pixlstash:app-mounted-to-interactive");
   // Start the app-wide tasks poll so the title bar's Tasks pill is live
   // everywhere, not only while its list is open. The store self-throttles when idle and pauses on a hidden tab.
-  tasksStore.startPolling();
-  fetch("/version")
+  if (!isDeviceCatalog) tasksStore.startPolling();
+  if (!isDeviceCatalog) fetch("/version")
     .then((r) => r.json())
     .then((data) => {
       if (typeof data?.install_type === "string") {
@@ -960,7 +962,7 @@ onMounted(async () => {
   }
   refreshSidebar();
   updateMaxColumns();
-  connectUpdatesSocket();
+  if (!isDeviceCatalog) connectUpdatesSocket();
   // Everything above that the app shell needs to be usable (sidebar refresh,
   // WebSocket connect, layout measurement) has now been kicked off; the
   // remaining config/library/undo-history fetches finish in the background
@@ -1000,6 +1002,7 @@ defineExpose({
         :active-library-name="activeLibraryName"
         @open-settings="openSettingsDialog"
       />
+      <CatalogActions v-if="isDeviceCatalog" />
       <div
         class="file-manager"
         :inert="librarySwitchOverlayOpen"

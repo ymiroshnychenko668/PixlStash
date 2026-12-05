@@ -216,7 +216,7 @@
         <!-- Narrow windows have no rail, so the rating comes back here as a
              menu. -->
         <v-menu
-          v-if="image && isMobile"
+          v-if="image && isMobile && !isDeviceCatalog"
           v-model="starMenuOpen"
           location="bottom end"
           origin="top end"
@@ -1141,6 +1141,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 import { withRef } from "../../utils/withRef.js";
 import {
   onMounted,
@@ -1388,7 +1389,7 @@ const searchStore = useSearchStore();
 // the picture share its tab and selection.
 const pictureText = usePictureText({
   // Null while closed, so reopening lands afresh (the search may have moved).
-  pictureId: computed(() => (open.value ? (image.value?.id ?? null) : null)),
+  pictureId: computed(() => (open.value && !isDeviceCatalog ? (image.value?.id ?? null) : null)),
   getSearchQuery: () => searchStore.searchQuery || "",
 });
 // Hidden while a "Read again" runs: the old boxes are about to be replaced.
@@ -2925,7 +2926,7 @@ watch(open, (isOpen) => {
 });
 
 function setScore(n) {
-  if (!image.value) return;
+  if (!image.value || isDeviceCatalog) return;
   if (isReadOnly.value) {
     emit("set-guest-score", image.value, n);
     return;
@@ -5131,6 +5132,7 @@ let detectionBboxesRequestId = 0;
 let comfyWorkflowRequestId = 0;
 
 async function fetchComfyWorkflow(imageId) {
+  if (isDeviceCatalog) return;
   if (!imageId || !backendUrl.value) return;
   // Cleared before the request, not after it. This component is not rebuilt as
   // the lightbox walks the filmstrip, so leaving the last picture's recipe in
@@ -5257,6 +5259,7 @@ async function fetchLightboxMetadata(imageId) {
 }
 
 async function fetchFaceBboxes(imageId) {
+  if (isDeviceCatalog) return;
   if (!imageId || !backendUrl.value) {
     faceBboxes.value = [];
     return;
@@ -5307,6 +5310,7 @@ async function fetchFaceBboxes(imageId) {
 }
 
 async function fetchDetections(imageId) {
+  if (isDeviceCatalog) return;
   if (!imageId || !backendUrl.value) {
     detectionBboxes.value = [];
     return;
@@ -5347,7 +5351,7 @@ function detectionBoxColor(det) {
 }
 
 async function fetchCharacters() {
-  if (!backendUrl.value || charactersLoading.value) return;
+  if (isDeviceCatalog || !backendUrl.value || charactersLoading.value) return;
   charactersLoading.value = true;
   const requestEpoch = (characterThumbnailEpoch += 1);
   try {

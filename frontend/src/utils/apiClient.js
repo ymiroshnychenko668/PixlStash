@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { isDeviceCatalog, addCatalogScope } from '../corvus/profile';
 import {computed, ref} from 'vue';
 
 // Centralised authentication state
@@ -123,6 +124,11 @@ function operationBatchHeaders(batchId) {
  * that bypass the axios interceptor.
  */
 function appendShareToken(url) {
+  if (isDeviceCatalog && backendCredentialTarget(url, {allowWebSocket: true})) {
+    const target = new URL(url, window.location.origin);
+    addCatalogScope(target.searchParams);
+    return target.href;
+  }
   if (!_shareToken || !url || !backendCredentialTarget(url, {
     allowWebSocket: true,
   })) return url;
@@ -137,9 +143,10 @@ function appendShareToken(url) {
 const DEFAULT_BACKEND_PORT = 9537;
 const environmentBaseUrl = import.meta.env.VITE_BACKEND_URL;
 const isDev = import.meta.env.DEV;
-const API_PREFIX = '/api/v1';
+const API_PREFIX = isDeviceCatalog ? '/api/v1/native' : '/api/v1';
 
 function deriveBackendUrl() {
+  if (isDeviceCatalog) return window.location.origin;
   if (environmentBaseUrl) return environmentBaseUrl;
   if (typeof window === 'undefined') {
     return `http://localhost:${DEFAULT_BACKEND_PORT}`;
@@ -280,6 +287,14 @@ apiClient.interceptors.request.use((config) => {
   }
 
   config.withCredentials = true;
+  if (isDeviceCatalog) {
+    const scope = new URLSearchParams();
+    addCatalogScope(scope);
+    config.params = {...(config.params || {}), ...Object.fromEntries(scope)};
+  }
+  if (isDeviceCatalog && isMutatingRequest(config)) {
+    config.headers = {...(config.headers || {}), 'X-Corvus-CSRF': '1'};
+  }
   if (_shareToken) {
     config.params = {...(config.params || {}), token: _shareToken};
   }
@@ -389,7 +404,12 @@ apiClient.interceptors.response.use((response) => response, (error) => {
     const url = error?.config?.url || '';
     // Don't log out when operating under a share token - a 401 just means
     // this particular endpoint isn't accessible to the token's scope.
-    if (!url.includes('/users/me/auth') && !_shareToken) {
+    if (isDeviceCatalog) {
+      if (isAuthenticated.value) {
+        isAuthenticated.value = false;
+        notifySessionReset('device catalog session expired');
+      }
+    } else if (!url.includes('/users/me/auth') && !_shareToken) {
       console.error('Unauthorised! Logging out...');
       logout();  // Call the centralised logout function
     }

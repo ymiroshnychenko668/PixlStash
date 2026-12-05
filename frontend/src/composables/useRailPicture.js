@@ -1,4 +1,5 @@
 import { ref, watch } from "vue";
+import { isDeviceCatalog } from "../corvus/profile";
 import { getPictureMetadata, listPictureFaces } from "../api/pictures";
 import { isDescriptionSentinel } from "../utils/descriptions";
 import { dedupeDetections } from "../utils/media.js";
@@ -93,7 +94,7 @@ export function useRailPicture(pictureId) {
         console.warn(`Couldn't read picture ${id}'s details for the rail`, e);
         return null;
       }),
-      listPictureFaces(id).catch((e) => {
+      isDeviceCatalog ? [] : listPictureFaces(id).catch((e) => {
         console.warn(`Couldn't read picture ${id}'s faces for the rail`, e);
         return [];
       }),

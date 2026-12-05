@@ -1,4 +1,5 @@
 import { computed, nextTick } from "vue";
+import { isDeviceCatalog } from "../corvus/profile";
 import { isReadOnly } from "../utils/apiClient";
 import {
   applyScores,
@@ -108,6 +109,7 @@ export function useGridScoring({
   }
 
   function setGuestScore(img, n) {
+    if (isDeviceCatalog) return;
     const currentScore = guestScoreMap.value.get(img.id) ?? null;
     const newScore = toggleScore(currentScore, n);
 

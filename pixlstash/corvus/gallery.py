@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints
 # Membership and publication are checked even for direct file requests.
 _VISIBLE = """
     SELECT p.id, p.original_file_name AS title, p.file_path, p.format,
-           p.width, p.height, a.asset_id, a.library_id, a.service_tags,
+           p.width, p.height, p.size_bytes, p.created_at, p.imported_at, a.asset_id, a.library_id, a.service_tags,
            a.attributes, l.set_id
     FROM json_each(:assets) grant_row
     JOIN corvus_publication a ON a.asset_id = json_extract(grant_row.value, '$[0]')
@@ -133,6 +133,29 @@ def read_set(vault, access, set_id):
     )
 
 
+def read_asset(vault, access, asset_id, set_id=None):
+    params = dict(_scope(access, set_id=set_id), asset=asset_id)
+
+    def read(session):
+        conn = session.connection()
+        conn.exec_driver_sql("BEGIN")
+        if set_id is not None:
+            _set(conn, params)
+        row = (
+            conn.exec_driver_sql(
+                f"WITH visible AS ({_VISIBLE}) {_CARD} FROM visible v WHERE v.asset_id=:asset",
+                params,
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise HTTPException(404, "Asset not found")
+        return _card(row)
+
+    return vault.db.run_immediate_read_task(read)
+
+
 def _collection_response(request, row):
     if "workspaceLibraryId" in request.query_params:
         return {**row, "setId": str(row["id"])}
@@ -147,6 +170,8 @@ def _personal_collection(conn, access, set_id):
 
 
 def _picture(conn, params, columns):
+    if not 1 <= params["picture_id"] <= 2**63 - 1:
+        raise HTTPException(404, "Picture not found")
     row = (
         conn.exec_driver_sql(
             f"WITH visible AS ({_VISIBLE}) {columns} FROM visible v", params
@@ -159,8 +184,107 @@ def _picture(conn, params, columns):
     return row
 
 
+def read_media(vault, access, picture_id, *, thumbnail=False, extension=None):
+    row = vault.db.run_immediate_read_task(
+        lambda session: _picture(
+            session.connection(),
+            _scope(access, picture_id=picture_id),
+            "SELECT v.file_path, v.format",
+        )
+    )
+    root = Path(vault.image_root).resolve()
+    file = root / row["file_path"]
+    if thumbnail:
+        file = Path(str(file) + ".thumb.webp")
+    file = file.resolve()
+    if not file.is_relative_to(root / ".corvus" / "objects") or not file.is_file():
+        raise HTTPException(404, "File not found")
+    mime = (
+        "image/webp"
+        if thumbnail
+        else {"JPEG": "image/jpeg", "PNG": "image/png"}.get(
+            (row["format"] or "").upper()
+        )
+    )
+    if extension and extension.lower() not in {
+        "image/jpeg": ("jpg", "jpeg"),
+        "image/png": ("png",),
+    }.get(mime, ()):
+        raise HTTPException(404, "File not found")
+    if mime is None:
+        raise HTTPException(404, "Unsupported picture")
+    return FileResponse(
+        file,
+        media_type=mime,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def create_personal_collection(vault, access, body):
+    if body.libraryId not in access.library_ids:
+        raise HTTPException(404, "Library not found")
+
+    def create(session):
+        conn = session.connection()
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if not conn.exec_driver_sql(
+            "SELECT 1 FROM corvus_library WHERE library_id = ?", (body.libraryId,)
+        ).scalar():
+            raise HTTPException(404, "Library not found")
+        set_id = conn.exec_driver_sql(
+            "INSERT INTO pictureset (name, locked) VALUES (?,0)", (body.name,)
+        ).lastrowid
+        conn.exec_driver_sql(
+            "INSERT INTO corvus_collection (set_id, library_id, issuer, subject) VALUES (?,?,?,?)",
+            (set_id, body.libraryId, access.iss, access.sub),
+        )
+        item = _set(conn, _scope(access, set_id=set_id))
+        session.commit()
+        return item
+
+    return vault.db.run_task(create)
+
+
+def change_membership(vault, access, set_id, picture_ids, *, add):
+    ids = sorted(set(picture_ids))
+
+    def change(session):
+        conn = session.connection()
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        collection = _personal_collection(conn, access, set_id)
+        params = dict(
+            _scope(access), ids=json.dumps(ids), library=collection["libraryId"]
+        )
+        count = conn.exec_driver_sql(
+            f"""WITH visible AS ({_VISIBLE}) SELECT COUNT(DISTINCT v.id) FROM visible v
+                JOIN json_each(:ids) requested ON requested.value=v.id
+                WHERE v.library_id=:library""",
+            params,
+        ).scalar_one()
+        if count != len(ids) or any(not 1 <= id <= 2**63 - 1 for id in ids):
+            raise HTTPException(404, "Picture not found in library")
+        params["set_id"] = set_id
+        sql = (
+            "INSERT OR IGNORE INTO picturesetmember (set_id,picture_id) SELECT :set_id,value FROM json_each(:ids)"
+            if add
+            else "DELETE FROM picturesetmember WHERE set_id=:set_id AND picture_id IN (SELECT value FROM json_each(:ids))"
+        )
+        changed = conn.exec_driver_sql(sql, params).rowcount
+        session.commit()
+        return changed
+
+    return vault.db.run_task(change)
+
+
 def make_gallery_router(vault, authorize):
     router = APIRouter()
+
+    @router.get("/corvus/assets/{asset_id}")
+    def get_asset(asset_id: str, set_id: int | None = None, access=Depends(authorize)):
+        return read_asset(vault, access, asset_id, set_id)
 
     @router.get("/picture_sets")
     def list_sets(request: Request, access=Depends(authorize)):
@@ -180,60 +304,16 @@ def make_gallery_router(vault, authorize):
     def create_collection(
         body: PersonalCollection, request: Request, access=Depends(authorize)
     ):
-        if body.libraryId not in access.library_ids:
-            raise HTTPException(404, "Library not found")
-
-        def create(session):
-            conn = session.connection()
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
-            if not conn.exec_driver_sql(
-                "SELECT 1 FROM corvus_library WHERE library_id = ?", (body.libraryId,)
-            ).scalar():
-                raise HTTPException(404, "Library not found")
-            set_id = conn.exec_driver_sql(
-                "INSERT INTO pictureset (name, locked) VALUES (?,0)", (body.name,)
-            ).lastrowid
-            conn.exec_driver_sql(
-                "INSERT INTO corvus_collection (set_id, library_id, issuer, subject) VALUES (?,?,?,?)",
-                (set_id, body.libraryId, access.iss, access.sub),
-            )
-            item = _set(conn, _scope(access, set_id=set_id))
-            session.commit()
-            return item
-
-        return _collection_response(request, vault.db.run_task(create))
-
-    def membership(set_id, picture_id, access, *, add):
-        def change(session):
-            conn = session.connection()
-            conn.exec_driver_sql("BEGIN IMMEDIATE")
-            collection = _personal_collection(conn, access, set_id)
-            row = _picture(
-                conn, _scope(access, picture_id=picture_id), "SELECT v.library_id"
-            )
-            if row["library_id"] != collection["libraryId"]:
-                raise HTTPException(404, "Picture not found in library")
-            if add:
-                conn.exec_driver_sql(
-                    "INSERT OR IGNORE INTO picturesetmember (set_id,picture_id) VALUES (?,?)",
-                    (set_id, picture_id),
-                )
-            else:
-                conn.exec_driver_sql(
-                    "DELETE FROM picturesetmember WHERE set_id = ? AND picture_id = ?",
-                    (set_id, picture_id),
-                )
-            session.commit()
-
-        vault.db.run_task(change)
+        item = create_personal_collection(vault, access, body)
+        return _collection_response(request, item)
 
     @router.put("/corvus/collections/{set_id}/members/{picture_id}", status_code=204)
     def add_member(set_id: int, picture_id: int, access=Depends(authorize)):
-        membership(set_id, picture_id, access, add=True)
+        change_membership(vault, access, set_id, [picture_id], add=True)
 
     @router.delete("/corvus/collections/{set_id}/members/{picture_id}", status_code=204)
     def remove_member(set_id: int, picture_id: int, access=Depends(authorize)):
-        membership(set_id, picture_id, access, add=False)
+        change_membership(vault, access, set_id, [picture_id], add=False)
 
     @router.get("/pictures")
     def list_pictures(
@@ -329,45 +409,12 @@ def make_gallery_router(vault, authorize):
 
         return vault.db.run_task(update)
 
-    def media(picture_id, access, thumbnail):
-        row = vault.db.run_immediate_read_task(
-            lambda session: _picture(
-                session.connection(),
-                _scope(access, picture_id=picture_id),
-                "SELECT v.file_path, v.format",
-            )
-        )
-        root = Path(vault.image_root).resolve()
-        file = root / row["file_path"]
-        if thumbnail:
-            file = Path(str(file) + ".thumb.webp")
-        file = file.resolve()
-        if not file.is_relative_to(root / ".corvus" / "objects") or not file.is_file():
-            raise HTTPException(404, "File not found")
-        mime = (
-            "image/webp"
-            if thumbnail
-            else {"JPEG": "image/jpeg", "PNG": "image/png"}.get(
-                (row["format"] or "").upper()
-            )
-        )
-        if mime is None:
-            raise HTTPException(404, "Unsupported picture")
-        return FileResponse(
-            file,
-            media_type=mime,
-            headers={
-                "Cache-Control": "private, no-store",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
-
     @router.get("/pictures/{picture_id}/thumbnail")
     def thumbnail(picture_id: int, access=Depends(authorize)):
-        return media(picture_id, access, True)
+        return read_media(vault, access, picture_id, thumbnail=True)
 
     @router.get("/pictures/{picture_id}/original")
     def original(picture_id: int, access=Depends(authorize)):
-        return media(picture_id, access, False)
+        return read_media(vault, access, picture_id)
 
     return router

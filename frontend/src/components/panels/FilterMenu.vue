@@ -64,7 +64,7 @@
         <template v-for="k in CONTENT_KINDS" :key="k.id">
           <!-- The Workflows grid is the owner's: a share token cannot read it. -->
           <button
-            v-if="k.id !== 'workflow' || !isReadOnly"
+            v-if="isDeviceCatalog ? k.id === 'tags' : k.id !== 'workflow' || !isReadOnly"
             :ref="(el) => (rowRefs[k.id] = el)"
             class="fm-row"
             type="button"
@@ -80,7 +80,7 @@
           </button>
         </template>
       </div>
-      <div class="tbm-section">
+      <div v-if="!isDeviceCatalog" class="tbm-section">
         <button
           :ref="(el) => (rowRefs.problems = el)"
           class="fm-row"
@@ -421,6 +421,7 @@ import OptionRows from "../widgets/OptionRows.vue";
 import Segmented from "../widgets/Segmented.vue";
 import FilterChecklistMenu from "./FilterChecklistMenu.vue";
 import FilterTagField from "./FilterTagField.vue";
+import { catalogSetId, isDeviceCatalog } from "../../corvus/profile";
 import { isReadOnly } from "../../utils/apiClient";
 import { listTags } from "../../api/tags";
 import { getFaceClusters } from "../../api/characters";
@@ -572,6 +573,7 @@ const personId = computed(() => {
 // Sharing and Imported from are the owner's: a share token has neither, nor
 // the face clusters behind Likeness.
 function pictureKindShown(id) {
+  if (isDeviceCatalog) return id === "media";
   if (id === "likeness") return !isReadOnly.value && personId.value != null;
   if (id === "sharing") return !isReadOnly.value;
   if (id === "importedFrom")
@@ -861,9 +863,9 @@ const loraItems = computed(() => asItems(loraNames.value));
 async function loadLists() {
   try {
     const [tags, models, loras] = await Promise.all([
-      listTags(),
-      listComfyuiModels(),
-      listComfyuiLoras(),
+      listTags(catalogSetId ? { params: { set_id: catalogSetId } } : undefined),
+      isDeviceCatalog ? [] : listComfyuiModels(),
+      isDeviceCatalog ? [] : listComfyuiLoras(),
     ]);
     tagRows.value = Array.isArray(tags) ? tags : [];
     modelNames.value = Array.isArray(models) ? models : [];
@@ -976,7 +978,7 @@ const tagFieldRows = computed(() => [
 
 // The Tags submenu lists the groups, so their map is read as it opens.
 watch(sub, (kind) => {
-  if (kind === "tags") tagGroups.fetch();
+  if (kind === "tags" && !isDeviceCatalog) tagGroups.fetch();
 });
 
 // A tag is either required or excluded, never both.

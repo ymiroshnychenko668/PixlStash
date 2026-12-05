@@ -60,7 +60,11 @@ export async function listPictureSets({ params } = {}) {
  * @returns {Promise<Object>} the response body, which nests the set itself
  *   under `set` alongside its membership details.
  */
-export async function getPictureSet(id) {
+export async function getPictureSet(id, { infoOnly = false } = {}) {
+  if (infoOnly) {
+    const set = await unwrap(apiClient.get(setsUrl(`/${id}`), { params: { info: true } }));
+    return { set };
+  }
   return unwrap(apiClient.get(setsUrl(`/${id}`)));
 }
 

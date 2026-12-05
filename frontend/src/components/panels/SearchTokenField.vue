@@ -216,6 +216,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { listTags } from "../../api/tags";
 import { listComfyuiLoras, listComfyuiModels } from "../../api/pictures";
 import { listWorkflowCards } from "../../api/workflows";
+import { catalogSetId, isDeviceCatalog } from "../../corvus/profile";
 import { isReadOnly } from "../../utils/apiClient";
 import { useFilterStore } from "../../stores/useFilterStore";
 import { useImportFoldersStore } from "../../stores/useImportFoldersStore";
@@ -269,9 +270,9 @@ async function loadCatalog() {
   if (Date.now() - catalogCache.fetchedAt < CATALOG_TTL_MS) return;
   try {
     const [tags, models, loras] = await Promise.all([
-      listTags(),
-      listComfyuiModels(),
-      listComfyuiLoras(),
+      listTags(catalogSetId ? { params: { set_id: catalogSetId } } : undefined),
+      isDeviceCatalog ? [] : listComfyuiModels(),
+      isDeviceCatalog ? [] : listComfyuiLoras(),
     ]);
     catalogCache.tags = Array.isArray(tags) ? tags : [];
     catalogCache.models = Array.isArray(models) ? models : [];
@@ -507,6 +508,7 @@ const sections = computed(() => {
       pickOne("media", "mediaTypeFilter", MEDIA_OPTIONS, "Picture › Media"),
     ),
   );
+  if (isDeviceCatalog) return out;
   add(
     "Faces",
     matching(

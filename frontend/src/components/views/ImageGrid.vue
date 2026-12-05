@@ -1073,7 +1073,7 @@
                 :style="{ '--star-size': `${badgeIconSizes.star}px` }"
               >
                 <StarRatingOverlay
-                  v-if="gridStore.showStars || (!isReadOnly && !isScrapheapView)"
+                  v-if="!isDeviceCatalog && (gridStore.showStars || (!isReadOnly && !isScrapheapView))"
                   :score="
                     isReadOnly
                       ? (guestScoreMap.get(img.id) ?? img.score ?? 0)
@@ -1236,6 +1236,7 @@
           :tagger-plugins="taggerPlugins"
           :captioner-plugins="captionerPlugins"
           :all-grid-images="allGridImages"
+          :catalog-library="selectionLibrary"
           :selected-character="String(selectionStore.selectedCharacter)"
               :impossible-sources="filterStore.impossibleSources"
           :clearing-impossible="clearingImpossibleTags"
@@ -1303,6 +1304,7 @@ import {
   nextTick,
   onUnmounted,
 } from "vue";
+import { catalogSetId, isDeviceCatalog, workspaceLibraryId } from "../../corvus/profile";
 import { useRoute, useRouter } from "vue-router";
 import { useFilterStore } from "../../stores/useFilterStore";
 import { useGridStore } from "../../stores/useGridStore";
@@ -1592,6 +1594,7 @@ const LIKENESS_GROUPS_SORT_KEY = "LIKENESS_GROUPS";
 const THUMBNAIL_INFO_ROW_HEIGHT = 24;
 
 const normalizedSelectedSetIds = computed(() => {
+  if (isDeviceCatalog) return catalogSetId ? [catalogSetId] : [];
   const idsFromProp = Array.isArray(selectionStore.selectedSetIds)
     ? selectionStore.selectedSetIds
     : [];
@@ -1842,6 +1845,14 @@ const badgeIconSizes = computed(() => {
 });
 
 const allGridImages = ref([]);
+const selectionLibrary = computed(() => {
+  if (!isDeviceCatalog) return null;
+  if (workspaceLibraryId) return workspaceLibraryId;
+  const ids = new Set(selectedImageIds.value.map(String));
+  const rows = allGridImages.value.filter(row => row && ids.has(String(row.id)));
+  const libraries = new Set(rows.map(row => row.libraryId));
+  return rows.length === ids.size && libraries.size === 1 ? rows[0].libraryId : null;
+});
 
 // ---- Clear impossible tags (bulk action) ----
 const clearingImpossibleTags = ref(false);
@@ -1961,6 +1972,7 @@ const smartScoreProgressSortKey = ref("");
 const availablePlugins = ref([]);
 
 async function fetchAvailablePlugins() {
+  if (isDeviceCatalog) return;
   if (!props.backendUrl) {
     availablePlugins.value = [];
     return;
@@ -1984,6 +1996,7 @@ const captionerPlugins = computed(() =>
 );
 
 async function fetchTaggerPlugins() {
+  if (isDeviceCatalog) return;
   if (!props.backendUrl) return;
   try {
     const body = await listTaggers();
@@ -2642,7 +2655,7 @@ onMounted(() => {
   fetchAvailablePlugins();
   fetchTaggerPlugins();
   fetchAllPicturesCount();
-  initGuestSession();
+  if (!isDeviceCatalog) initGuestSession();
   const mountFetchKey = buildGridFetchKey();
   if (!hasLoadedOnce.value && !imagesLoading.value) {
     if (
@@ -3791,7 +3804,7 @@ function handleLightboxAddedToSet(payload) {
     ? payload.pictureIds
     : [];
   if (!pictureIds.length) return;
-  const changedSetId = Number(payload?.setId);
+  const changedSetId = isDeviceCatalog ? String(payload?.setId) : Number(payload?.setId);
   const action = String(payload?.action || "added");
 
   if (
@@ -3819,7 +3832,6 @@ function handleLightboxAddedToSet(payload) {
     hasSetSelection.value &&
     !isSetOverlapView.value &&
     action === "removed" &&
-    Number.isFinite(changedSetId) &&
     changedSetId === primarySelectedSetId.value
   ) {
     if (lightboxOpen.value) {
@@ -3993,6 +4005,12 @@ let pendingCreateSetPictureIds = [];
  */
 async function handleCreateSetFromMenu({ characterId = null, name = "" } = {}) {
   pendingCreateSetPictureIds = selectedImageIds.value.slice();
+  if (isDeviceCatalog) {
+    if (!selectionLibrary.value) return;
+    createSetDraft.value = { libraryId: selectionLibrary.value };
+    createSetOpen.value = true;
+    return;
+  }
   const [projects, sets, person] = await Promise.all([
     listProjects().catch((e) => {
       console.warn("Couldn't list projects for the set editor", e);
@@ -4056,7 +4074,7 @@ async function handleCreateSetSaved(savedSet) {
       `Created ${name}, added ${ids.length} picture${ids.length === 1 ? "" : "s"}.`,
       { key: "create-set-add" },
     );
-    operationStore.refresh();
+    if (!isDeviceCatalog) operationStore.refresh();
     handleLightboxAddedToSet({
       pictureIds: ids,
       setId: savedSet.id,
@@ -6937,7 +6955,7 @@ async function updateSelectedGroupName() {
       return;
     }
     try {
-      const set = await getPictureSet(primarySelectedSetId.value);
+      const set = await getPictureSet(primarySelectedSetId.value, { infoOnly: isDeviceCatalog });
       name = set.set.name || "";
     } catch (e) {
       console.error("Set fetch failed:", e);

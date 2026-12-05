@@ -1,6 +1,6 @@
 # Corvus device catalog
 
-The dedicated FastAPI entry point serves a Vue gallery at `/set/{id}` and a collection picker at `/`. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
+The dedicated FastAPI entry point serves the PixlStash 2.0.4 Vue app. Its ImageGrid, Lightbox and Sets sidebar use the scoped catalog API. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
 
 ## Run
 
@@ -31,9 +31,22 @@ Run one process per vault. Route the browser to the restricted entry point on it
 
 User mutations require an allowed Origin and `X-Corvus-CSRF: 1`. Each catalog read or personal edit fetches `GET /v1/access/catalog` from MediaWorker with the verified user token. The response contains `libraries[{libraryId}]` and `assets[{assetId,libraryId,vaultUuid,pictureId,version}]`. An unavailable or malformed decision closes data access. Visibility requires a current grant, matching version, committed publication and device-set membership. Local owner credentials and pre-existing unmapped pictures grant no device access. Map legacy ownership explicitly through the host's trusted device registration and Worker publication.
 
-For workspace Back navigation, the shell includes `workspaceLibraryId=<UUID>` in the initial and restored gallery URLs. PixlStash checks this library against the current Worker decision and the collection owner before serving the document and its data. Scoped collection responses include the exact decimal `setId` string alongside the numeric `id`. The separate OAuth `returnTo` keeps the library and optional attempt.
+## Browser and SDK
 
-After the embedded gallery loads a personal collection, it posts `{type: "pixlstash.collection", libraryId, setId}` to the configured workspace origin. Selecting the device collection or the whole library sends `setId: null`. The shell accepts the event from its active catalog window and origin, saves the selection in the current history entry and restores it for the same session, library and attempt. Standalone navigation and older embeds can continue to use `/set/{id}` without the workspace parameter.
+| URL or parameter | Behavior |
+| --- | --- |
+| `/`, `/set/{id}` | All authorized pictures or a device/personal collection. Opening a set checks current access and personal ownership before returning HTML. |
+| `workspaceLibraryId=<UUID>` | Limits the gallery to that Worker library. |
+| `attemptRef`, `filters` | An attempt requires its library. Supply PLM filters as a URL-encoded JSON object. The BFF intersects the current catalog decision with the paged Worker assets for that library and attempt, or workspace assets for global filters. Counts, search, metadata, thumbnails and originals use the same intersection. |
+| `assetId=<Worker UUID>` | Opens the native Lightbox after validating the published picture against the selected set and scope. |
+| `readonly=1` | Hides personal editing controls. |
+| `embed=1&parentOrigin=<origin>` | Enables SDK actions for the exact registered frame parent. Select sends `{type:"media.select",assetId}` after rechecking the picture. Close sends `{type:"media.close"}`. The host checks both event origin and source window. |
+
+Outside read-only mode, the stock selection bar edits personal tags and set membership. Use **New set** to create a personal set in the current library. MediaWorker manages the device set and publication tags.
+
+For the workspace iframe, pass `returnTo` with the complete shell URL. Anonymous frames send `workspace.login` to their registered parent. The shell opens `/auth/login?returnTo=…` on the catalog origin. The code flow returns to the configured shell’s `/workspace/pixlstash` with its optional `libraryId`, `attemptRef`, `assetId`, `filters` and `readonly`. For a standalone SDK login tab, use `/auth/login?return_to=…` with the URL-encoded local gallery path and query.
+
+The gallery reports an authorized personal set to the active workspace parent as `{type:"pixlstash.collection",libraryId,setId}`. The set ID is an exact decimal string. A device set or All media sends `setId: null`. All media in a global workspace sends `libraryId: null`. The shell records the selection in its current history entry. Browser Back reopens it through the same subject and library checks.
 
 The restricted app exposes no stock admin, token creation, shared exports, MCP or unfiltered event stream. The embedded host must close its frame on logout. Pin the registered vault UUID at restore, replay Worker ACL revocations and deletion versions, then resume publication. Keep current `logout.db` and Pinterest consent state outside rollback of hub and vault snapshots. If the continuity of Pinterest state cannot be established, take the service offline, discard restored Pinterest credentials and require fresh consent before enabling the source.
 
@@ -56,10 +69,10 @@ The optional personal Pinterest source has its own authorization, scopes, encryp
 ## Checks
 
 ```sh
+(cd frontend && npm run build && npm test -- src/corvus)
 python -m pytest -q tests/test_corvus_*.py
-(cd frontend && npm test -- src/corvus && npm run build)
 ```
 
-The fork workflow **Corvus device catalog** runs both checks and initializes a fresh CPU vault.
+The fork workflow **Corvus device catalog** builds the frontend, verifies that authorized documents on both routes serve the upstream entry module and initializes a fresh CPU vault.
 
 The device gallery opens `/ws/updates` on its own origin with the catalog session cookie. The first message and subsequent changes to that user's Worker decision emit `{"type":"catalog.invalidate"}`. The gallery clears its cached view and reloads from the authorized REST endpoints. The server rechecks the session and scoped decision every five seconds. Access denial, expiry or a failed decision closes the connection. The browser clears the view on disconnection and reconnects through its session check.
