@@ -1,4 +1,5 @@
 <script setup>
+import { useConfirm } from "../../composables/useConfirm";
 import { catalogCanEdit, canEditCatalogLibrary } from "../../corvus/catalogPermissions";
 import { catalogSetId, catalogSetUrl, isDeviceCatalog, workspaceLibraryId } from "../../corvus/profile";
 import { withRef } from "../../utils/withRef.js";
@@ -2107,7 +2108,10 @@ async function deleteSetsByIds(ids) {
   const msg = single
     ? `Delete picture set "${setName}"? This will unassign all their images.${stops}`
     : `Delete ${normalizedIds.length} picture sets? This will unassign all their images.${stops}`;
-  if (!window.confirm(msg)) return;
+  const confirmed = isDeviceCatalog
+    ? await useConfirm().confirm({ title: "Delete set", message: msg, confirmLabel: "Delete", danger: true })
+    : window.confirm(msg);
+  if (!confirmed) return;
 
   const { deleted, failure } = await settleDeletes(
     normalizedIds,
