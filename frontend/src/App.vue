@@ -68,7 +68,7 @@ import TitleBar from "./components/TitleBar.vue";
 import PhotosImportDialog from "./components/io/PhotosImportDialog.vue";
 import RestoreConfirmDialog from "./components/widgets/RestoreConfirmDialog.vue";
 import TelemetryConsentDialog from "./components/dialogs/TelemetryConsentDialog.vue";
-import { isDeviceCatalog } from "./corvus/profile";
+import { isDeviceCatalog, workspaceParentOrigin } from "./corvus/profile";
 import CatalogActions from "./corvus/CatalogActions.vue";
 import ImageGrid from "./components/views/ImageGrid.vue";
 import StatsSidebar from "./components/panels/StatsSidebar.vue";
@@ -864,7 +864,7 @@ function resolveThemeName(mode) {
 }
 
 watch(
-  () => userPrefsStore.themeMode,
+  () => userPrefsStore.displayThemeMode,
   (value) => {
     const name = resolveThemeName(value);
     theme.global.name.value = name;
@@ -878,7 +878,7 @@ watch(
     root.add(`v-theme--${name}`);
     // Remember it for the next launch's first paint, which happens long before
     // the config that decided this one can be asked for.
-    rememberTheme(value === "dark" ? "dark" : "light");
+    if (!workspaceParentOrigin) rememberTheme(value === "dark" ? "dark" : "light");
   },
   { immediate: true },
 );

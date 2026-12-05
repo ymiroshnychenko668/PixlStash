@@ -12,6 +12,7 @@
 <script setup>
 import { onMounted, ref } from "vue";
 import { isDeviceCatalog } from "./corvus/profile";
+import { useWorkspaceTheme } from "./corvus/useWorkspaceTheme";
 import { useCatalogSession } from "./corvus/useCatalogSession";
 import { RouterView } from "vue-router";
 import {
@@ -27,6 +28,7 @@ import { markEnd, markStart } from "./utils/perfMarks";
 const isChecking = ref(true);
 const tokenError = ref(null);
 
+useWorkspaceTheme();
 useCatalogSession(isChecking);
 
 onMounted(async () => {

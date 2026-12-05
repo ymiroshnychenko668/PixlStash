@@ -870,7 +870,7 @@ function readGround() {
 
 onMounted(readGround);
 watch(
-  () => userPrefsStore.themeMode,
+  () => userPrefsStore.displayThemeMode,
   () => nextTick(readGround),
 );
 

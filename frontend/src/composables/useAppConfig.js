@@ -1,4 +1,5 @@
 import { reactive, ref, watch } from "vue";
+import { isDeviceCatalog } from "../corvus/profile";
 import { isReadOnly } from "../utils/apiClient";
 import { getUserConfig, patchUserConfig } from "../api/config";
 import {
@@ -104,7 +105,7 @@ export function useAppConfig({
 
   async function fetchConfig() {
     if (isReadOnly.value) {
-      userPrefsStore.themeMode = "dark";
+      if (!isDeviceCatalog) userPrefsStore.themeMode = "dark";
       userPrefsStore.sidebarThumbnailSize = 32;
       gridStore.showProblemIcon = true;
       gridStore.showFaceBboxes = false;

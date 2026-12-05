@@ -55,6 +55,8 @@ The restricted app exposes no stock admin, token creation, shared exports, MCP o
 
 The full workspace embeds PixlStash with `embed=1`, its registered `parentOrigin` and a validated `returnTo` for `/workspace/pixlstash`. The device BFF marks this frame so all three native tabs are available. SDK pickers stay on Media. Workflows and Models also open directly on the catalog origin.
 
+The full workspace frame requests the shell theme on mount with `{type:"pixlstash.theme.request"}`. Its registered parent answers and publishes changes with `{type:"workspace.theme",mode:"light"|"dark"}`. The frame verifies the sender window and origin and applies the native palette in memory. Standalone and picker windows use the catalog’s own theme setting.
+
 Workflow cards are scoped to published source pictures. The model shelf reads the dedicated PixlStash hub and shows models referenced by visible pictures or assigned to accessible sets. Published sources, library access and the active attempt constrain those reads.
 
 PixlStash uses its existing `media:view` session to resolve the picture, collection and attempt. The full workspace frame asks its registered parent for `{type:"pixlstash.editor.describe",requestId,libraryId,assetId}`. The shell checks the operator's current access with `GET /v1/workspace?section=comfyui&libraryId=…&assetId=…` and the active attempt. It replies with `{type:"workspace.editor.description",requestId,libraryId,assetId,editorWorkflow}`. Both sides verify the origin and window. A matching reply contains the installed workflow description or `null`.

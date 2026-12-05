@@ -1,11 +1,15 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { isReadOnly } from "../utils/apiClient";
+import { isDeviceCatalog } from "../corvus/profile";
+import { readRememberedTheme } from "../utils/themeMemory";
 import { patchUserConfig } from "../api/config";
 
 export const useUserPrefsStore = defineStore("userPrefs", () => {
   const dateFormat = ref("locale");
-  const themeMode = ref("dark");
+  const themeMode = ref((isDeviceCatalog && readRememberedTheme()) || "dark");
+  const workspaceThemeMode = ref(null);
+  const displayThemeMode = computed(() => workspaceThemeMode.value ?? themeMode.value);
   const showKeyboardHint = ref(true);
   // Mouse (#2138): "double" opens a grid picture on double-click (a single
   // click selects), "single" opens on one click. "zoom" makes the plain wheel
@@ -183,6 +187,8 @@ export const useUserPrefsStore = defineStore("userPrefs", () => {
     setSidebarWidth,
     dateFormat,
     themeMode,
+    workspaceThemeMode,
+    displayThemeMode,
     showKeyboardHint,
     gridOpenGesture,
     viewerWheelAction,

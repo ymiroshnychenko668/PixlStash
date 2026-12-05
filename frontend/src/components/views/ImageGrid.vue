@@ -716,7 +716,7 @@
                       penalisedTagIcon(
                         img,
                         userPrefsStore.penalisedTagWeights,
-                        userPrefsStore.themeMode !== "light",
+                        userPrefsStore.displayThemeMode !== "light",
                       )
                     }}</v-icon
                   >
@@ -7885,7 +7885,7 @@ const emptyStateImage = computed(() => {
 });
 
 const isDarkThemeActive = computed(() => {
-  const mode = String(userPrefsStore.themeMode || "dark").toLowerCase();
+  const mode = String(userPrefsStore.displayThemeMode || "dark").toLowerCase();
   if (mode === "dark") return true;
   if (mode === "light") return false;
   if (mode === "system") {

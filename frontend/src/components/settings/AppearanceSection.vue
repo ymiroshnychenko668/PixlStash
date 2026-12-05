@@ -1,4 +1,5 @@
 <script setup>
+import { workspaceParentOrigin } from "../../corvus/profile";
 import { computed, ref } from "vue";
 import { isReadOnly } from "../../utils/apiClient";
 import { clearGuestScoreSession } from "../../api/pictures";
@@ -278,6 +279,7 @@ async function clearGuestSession() {
     <SettingsSection title="Interface">
       <div class="appearance-selects">
         <AppSelect
+          v-if="!workspaceParentOrigin"
           v-model="themeModeModel"
           label="Theme"
           :options="themeSelectOptions"

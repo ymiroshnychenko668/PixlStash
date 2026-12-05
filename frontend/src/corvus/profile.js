@@ -7,7 +7,7 @@ export const workspaceLibraryId = entryQuery.get("workspaceLibraryId");
 export const catalogPersonalEdits = isDeviceCatalog && entryQuery.get("readonly") !== "1";
 const parentOrigin = isDeviceCatalog && document.querySelector('meta[name="pixlstash-parent-origin"]')?.content;
 export function workspaceFrame(origin) {
-  if (!document.querySelector('meta[name="pixlstash-workspace-frame"][content="1"]') ||
+  if (!isDeviceCatalog || !document.querySelector('meta[name="pixlstash-workspace-frame"][content="1"]') ||
       !origin || window.parent === window || parentOrigin !== origin) return false;
   try {
     const target = new URL(entryQuery.get("returnTo"));
@@ -16,6 +16,7 @@ export function workspaceFrame(origin) {
     return false;
   }
 }
+export const workspaceParentOrigin = workspaceFrame(parentOrigin) ? parentOrigin : null;
 export const catalogWorkspaces = catalogPersonalEdits &&
   (entryQuery.get("embed") !== "1" && window.parent === window || workspaceFrame(parentOrigin));
 const inventoryPage = isDeviceCatalog && ["/workflows", "/models"].includes(location.pathname);
