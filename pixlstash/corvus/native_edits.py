@@ -14,6 +14,7 @@ from pixlstash.corvus.gallery import (
     PersonalCollection,
     _card,
     _picture,
+    _personal_collection,
     _scope,
     change_membership,
     create_personal_collection,
@@ -59,6 +60,40 @@ def make_native_edit_router(vault, authorize):
             "top_picture_ids": [],
         }
         return {"status": "success", "picture_set": item}
+
+    @router.patch("/picture_sets/{set_id:int}")
+    def rename_set(set_id: int, body: PersonalCollection, access=Depends(authorize)):
+        def rename(session):
+            conn = session.connection()
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            collection = _personal_collection(conn, access, set_id)
+            if collection["libraryId"] != body.libraryId:
+                raise HTTPException(404, "Collection not found")
+            conn.exec_driver_sql(
+                "UPDATE pictureset SET name=? WHERE id=?", (body.name, set_id)
+            )
+            session.commit()
+            return {"status": "success"}
+
+        return vault.db.run_task(rename)
+
+    @router.delete("/picture_sets/{set_id:int}")
+    def delete_set(set_id: int, access=Depends(authorize)):
+        def delete(session):
+            conn = session.connection()
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            _personal_collection(conn, access, set_id)
+            conn.exec_driver_sql(
+                "DELETE FROM picturesetmember WHERE set_id=?", (set_id,)
+            )
+            conn.exec_driver_sql(
+                "DELETE FROM corvus_collection WHERE set_id=?", (set_id,)
+            )
+            conn.exec_driver_sql("DELETE FROM pictureset WHERE id=?", (set_id,))
+            session.commit()
+            return {"status": "success"}
+
+        return vault.db.run_task(delete)
 
     @router.post("/picture_sets/membership")
     def memberships(body: PictureIds, access=Depends(authorize)):

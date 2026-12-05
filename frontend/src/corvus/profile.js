@@ -4,7 +4,7 @@ export const isDeviceCatalog = typeof document !== "undefined" &&
 
 const entryQuery = new URLSearchParams(isDeviceCatalog ? location.search : "");
 export const workspaceLibraryId = entryQuery.get("workspaceLibraryId");
-export const catalogPersonalEdits = isDeviceCatalog && entryQuery.get("readonly") !== "1";
+const readOnlyLink = entryQuery.has("readonly");
 const parentOrigin = isDeviceCatalog && document.querySelector('meta[name="pixlstash-parent-origin"]')?.content;
 export function workspaceFrame(origin) {
   if (!isDeviceCatalog || !document.querySelector('meta[name="pixlstash-workspace-frame"][content="1"]') ||
@@ -17,13 +17,14 @@ export function workspaceFrame(origin) {
   }
 }
 export const workspaceParentOrigin = workspaceFrame(parentOrigin) ? parentOrigin : null;
-export const catalogWorkspaces = catalogPersonalEdits &&
+export const catalogWorkspaces = isDeviceCatalog && !readOnlyLink &&
   (entryQuery.get("embed") !== "1" && window.parent === window || workspaceFrame(parentOrigin));
 const inventoryPage = isDeviceCatalog && ["/workflows", "/models"].includes(location.pathname);
 const scopeFields = ["workspaceLibraryId", "attemptRef", "filters"];
 export const catalogRouteFields = [...scopeFields, "libraryId", "returnTo", "embed", "parentOrigin", "readonly"];
 
 export function addCatalogScope(params) {
+  if (readOnlyLink) params.set("readonly", "1");
   if (inventoryPage && entryQuery.has("assetId")) params.set("assetId", entryQuery.get("assetId"));
   if (inventoryPage && catalogSetId) params.set("set_id", catalogSetId);
   for (const key of scopeFields) {

@@ -42,17 +42,19 @@ export function useCatalogSession(checking) {
     if (document.hidden || stopped || suspended) return;
     const generation = ++checkGeneration;
     try {
-      const session = await fetch("/api/v1/session", { cache: "no-store" });
+      const session = await fetch("/api/v1/session" + catalogQuery(), { cache: "no-store" });
       if (!session.ok) throw Error();
       const actor = await session.json();
-      const setPath = "/api/v1/picture_sets" + (catalogSetId ? "/" + catalogSetId : "");
-      const allowed = await fetch(setPath + catalogQuery(), { cache: "no-store" });
-      if (!allowed.ok) throw Error();
+      if (catalogSetId) {
+        const allowed = await fetch("/api/v1/picture_sets/" + catalogSetId + catalogQuery(), { cache: "no-store" });
+        if (!allowed.ok) throw Error();
+      }
       if (generation !== checkGeneration || stopped) return;
-      const key = JSON.stringify([actor.iss, actor.sub, actor.sid]);
+      const key = JSON.stringify([actor.iss, actor.sub, actor.sid, actor.editableLibraryIds, actor.allLibrariesEditable]);
       if (actorKey && actorKey !== key) return reload();
       actorKey = key;
-      sessionContext.value = { ...actor, scope: "READ", resource_type: catalogSetId ? "picture_set" : null, resource_id: catalogSetId };
+      const scope = actor.editableLibraryIds?.length ? "CATALOG_WRITE" : "READ";
+      sessionContext.value = { ...actor, scope, resource_type: catalogSetId ? "picture_set" : null, resource_id: catalogSetId };
       isAuthenticated.value = true;
       checking.value = false;
       document.getElementById("app").hidden = false;

@@ -8,7 +8,9 @@ const isAuthenticated = ref(false);
 // Share token state (set when app is loaded with ?token= query param)
 let _shareToken = null;
 const sessionContext = ref(null);
-const isReadOnly = computed(() => sessionContext.value?.scope === 'READ');
+// Stock owner actions need the unrestricted vault and host APIs. Scoped
+// catalog actions consult the current Worker decision for their library.
+const isReadOnly = computed(() => isDeviceCatalog || sessionContext.value?.scope === 'READ');
 
 // Per-tab client id, mirrored from useWsStore into module scope so the request
 // interceptor can attach it without depending on Pinia being initialised. Used

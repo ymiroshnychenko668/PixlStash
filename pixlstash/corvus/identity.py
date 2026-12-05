@@ -237,6 +237,14 @@ class Scope:
     sid: str
     library_ids: frozenset[str]
     assets: tuple[tuple[str, str, int, int], ...]
+    editable_library_ids: frozenset[str] = frozenset()
+
+
+def require_catalog_edit(access, library_id=None):
+    if not access.editable_library_ids or (
+        library_id is not None and library_id not in access.editable_library_ids
+    ):
+        raise HTTPException(403, "Catalog editing is not permitted")
 
 
 class Library(BaseModel):
@@ -256,6 +264,7 @@ class Asset(BaseModel):
 class Decision(BaseModel):
     model_config = ConfigDict(strict=True)
     libraries: list[Library]
+    editableLibraryIds: list[str] = Field(default_factory=list)
     assets: list[Asset]
 
 
@@ -395,6 +404,25 @@ class IdentityProvider:
             if library not in libraries:
                 raise HTTPException(404, "Library not found")
             libraries = frozenset({library})
+        editable = libraries.intersection(decision.editableLibraryIds)
+        if not user.can_manage or "readonly" in request.query_params:
+            editable = frozenset()
+        # The stock client uses POST for three batched reads. All catalog
+        # mutations see only libraries with a current Worker management grant.
+        read_post = request.url.path.rstrip("/") in {
+            "/api/v1/native/pictures/thumbnails",
+            "/api/v1/native/pictures/tags/bulk_fetch",
+            "/api/v1/native/picture_sets/membership",
+        }
+        if request.scope["type"] == "http" and request.method not in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        }:
+            if not (request.method == "POST" and read_post):
+                if not editable:
+                    raise HTTPException(403, "Catalog editing is not permitted")
+                libraries = editable
         attempts = request.query_params.getlist("attemptRef")
         filters = request.query_params.getlist("filters")
         context = {}
@@ -422,7 +450,7 @@ class IdentityProvider:
         )
         # Logout or account switching can finish while the Worker is answering.
         self.check_session(request, user)
-        return Scope(user.iss, user.sub, user.sid, libraries, assets)
+        return Scope(user.iss, user.sub, user.sid, libraries, assets, editable)
 
     def context_assets(self, user, library, context):
         base = "/v1/libraries/" + library if library else "/v1/workspace"
@@ -527,7 +555,7 @@ class IdentityProvider:
                         "client_id": self.settings.client,
                         "redirect_uri": callback,
                         "response_type": "code",
-                        "scope": "openid",
+                        "scope": "openid media:view media:manage",
                         "state": state,
                         "nonce": nonce,
                         "code_challenge": challenge.decode(),
@@ -575,7 +603,10 @@ class IdentityProvider:
                 or claims.get("azp", self.settings.client) != self.settings.client
             ):
                 raise HTTPException(401)
-            if not isinstance(grant.get("access_token"), str):
+            granted_scope = grant.get("scope", "")
+            if not isinstance(grant.get("access_token"), str) or not isinstance(
+                granted_scope, str
+            ):
                 raise HTTPException(401)
             exchange = self.token(
                 {
@@ -583,7 +614,11 @@ class IdentityProvider:
                     "subject_token": grant["access_token"],
                     "subject_token_type": ACCESS_TOKEN,
                     "requested_token_type": ACCESS_TOKEN,
-                    "scope": "media:view",
+                    "scope": (
+                        "media:view media:manage"
+                        if "media:manage" in granted_scope.split()
+                        else "media:view"
+                    ),
                     "audience": self.settings.audience,
                 }
             )
@@ -611,8 +646,15 @@ class IdentityProvider:
 
         @router.get("/api/v1/session")
         def session(request: Request):
-            actor = self.user(request)
-            result = {"iss": actor.iss, "sub": actor.sub, "sid": actor.sid}
+            access = self.authorize(request)
+            result = {
+                "iss": access.iss,
+                "sub": access.sub,
+                "sid": access.sid,
+                "editableLibraryIds": sorted(access.editable_library_ids),
+                "allLibrariesEditable": bool(access.library_ids)
+                and access.editable_library_ids == access.library_ids,
+            }
             if self.settings.workspace_origin:
                 result["workspaceOrigin"] = self.settings.workspace_origin
             return result
