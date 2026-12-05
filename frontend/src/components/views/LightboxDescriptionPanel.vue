@@ -72,7 +72,7 @@
         <!-- aria-disabled, not disabled, while busy: a disabled button drops
              the keyboard focus that just pressed it to <body>. -->
         <button
-          v-if="props.image && !readOnly"
+          v-if="props.image && !readOnly && !isDeviceCatalog"
           class="section-meta-btn"
           type="button"
           aria-label="Read the text again"
@@ -110,7 +110,7 @@
             }}
           </v-icon>
         </button>
-        <span v-if="props.image && !readOnly" class="section-split">
+        <span v-if="props.image && !readOnly && !isDeviceCatalog" class="section-split">
           <button
             class="section-meta-btn"
             type="button"
@@ -339,6 +339,8 @@
 <script setup>
 import { ref, computed, nextTick, onUnmounted, useId, watch } from "vue";
 import { API_BASE_URL, isReadOnly } from "../../utils/apiClient";
+import { canEditCatalogLibrary } from "../../corvus/catalogPermissions";
+import { isDeviceCatalog } from "../../corvus/profile";
 import {
   patchPicture,
   resetPictureDescription,
@@ -389,7 +391,9 @@ const props = defineProps({
 // Compose the app-wide read-only (token capability) with the data-state lock.
 // The lock takes tooltip precedence, but for gating either one makes the panel
 // read-only.
-const readOnly = computed(() => isReadOnly.value || props.locked);
+const readOnly = computed(() => props.locked || (isDeviceCatalog
+  ? !canEditCatalogLibrary(props.image?.libraryId)
+  : isReadOnly.value));
 
 const emit = defineEmits([
   "update-description",

@@ -216,7 +216,7 @@
         <!-- Narrow windows have no rail, so the rating comes back here as a
              menu. -->
         <v-menu
-          v-if="image && isMobile && !isDeviceCatalog"
+          v-if="image && isMobile && (!isDeviceCatalog || canCurateCatalogPicture)"
           v-model="starMenuOpen"
           location="bottom end"
           origin="top end"
@@ -231,7 +231,7 @@
               :open="starMenuOpen"
             >
               <span class="lightbox-star-mobile-label">{{
-                isReadOnly ? guestScore || 0 : image?.score || 0
+                displayedScore
               }}</span>
             </AppBarButton>
           </template>
@@ -242,7 +242,7 @@
               class="ctx-item"
               role="menuitemradio"
               :aria-checked="
-                (isReadOnly ? guestScore || 0 : image?.score || 0) === n
+                displayedScore === n
                   ? 'true'
                   : 'false'
               "
@@ -266,7 +266,7 @@
                 n === 0 ? "No rating" : n
               }}</span>
               <v-icon
-                v-if="(isReadOnly ? guestScore || 0 : image?.score || 0) === n"
+                v-if="displayedScore === n"
                 class="ctx-check"
                 >mdi-check</v-icon
               >
@@ -856,9 +856,9 @@
             :picture-id="image.id"
             :card="image"
             :image="image"
-            :score="isReadOnly ? guestScore || 0 : image?.score || 0"
+            :score="displayedScore"
             :readonly="!isReadOnly && isCurrentLocked"
-            :favouritable="!isReadOnly && favouritable"
+            :favouritable="favouritable && (isDeviceCatalog ? canCurateCatalogPicture : !isReadOnly)"
             :title="pictureName"
             :takes-tag-key="false"
             on-dark
@@ -1155,6 +1155,7 @@
 import { useCatalogEditor } from "../../corvus/useCatalogEditor";
 import { useVideoFrame } from "../../corvus/useVideoFrame";
 import { isDeviceCatalog } from "../../corvus/profile";
+import { canEditCatalogLibrary } from "../../corvus/catalogPermissions";
 import { withRef } from "../../utils/withRef.js";
 import {
   onMounted,
@@ -1397,6 +1398,10 @@ const {
 } = toRefs(props);
 
 const image = ref(null);
+const canCurateCatalogPicture = computed(() => canEditCatalogLibrary(image.value?.libraryId));
+const displayedScore = computed(() =>
+  !isDeviceCatalog && isReadOnly.value ? guestScore.value || 0 : image.value?.score || 0,
+);
 const editor = useCatalogEditor(computed(() => open.value ? image.value?.id : null));
 const searchStore = useSearchStore();
 // Text in the picture (#1197). The sidebar's Text tab and the word boxes over
@@ -2940,8 +2945,8 @@ watch(open, (isOpen) => {
 });
 
 function setScore(n) {
-  if (!image.value || isDeviceCatalog) return;
-  if (isReadOnly.value) {
+  if (!image.value || (isDeviceCatalog && !canCurateCatalogPicture.value)) return;
+  if (!isDeviceCatalog && isReadOnly.value) {
     emit("set-guest-score", image.value, n);
     return;
   }
@@ -2953,7 +2958,7 @@ function setScore(n) {
 
 // The owner's heart is not label data, so a locked picture can still take one.
 function toggleFavourite() {
-  if (!image.value || isReadOnly.value || !props.favouritable) return;
+  if (!image.value || !props.favouritable || (isDeviceCatalog ? !canCurateCatalogPicture.value : isReadOnly.value)) return;
   image.value.favourite = !image.value.favourite;
   emit("apply-favourite", image.value, image.value.favourite);
 }

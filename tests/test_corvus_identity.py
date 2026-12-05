@@ -490,6 +490,7 @@ def test_restored_collection_requires_current_owner_and_workspace_library(
         "remote",
         lambda *a, **kw: {
             "libraries": [{"libraryId": library} for library in libraries],
+            "editableLibraryIds": list(libraries),
             "assets": [
                 {
                     "assetId": "sample",
@@ -501,7 +502,10 @@ def test_restored_collection_requires_current_owner_and_workspace_library(
             ],
         },
     )
-    alice = {"Authorization": "Bearer " + signed(sub="alice")}
+    alice = {
+        "Authorization": "Bearer "
+        + signed(sub="alice", scope="media:view media:manage")
+    }
     bob = {"Authorization": "Bearer " + signed(sub="bob")}
     edit = {**alice, "Origin": oidc.settings.origin, "X-Corvus-CSRF": "1"}
     scope_a, scope_b = {"workspaceLibraryId": lib_a}, {"workspaceLibraryId": lib_b}
@@ -657,6 +661,7 @@ def test_pkce_login_logout_and_replay(device, monkeypatch, return_to):
     client, oidc, signed, store = device
     login = client.get("auth/login", params=return_to)
     auth_params = parse_qs(urlsplit(login.headers["Location"]).query)
+    assert auth_params["scope"] == ["openid media:view media:manage"]
     assert auth_params["code_challenge_method"] == ["S256"]
     assert (
         "HttpOnly" in login.headers["set-cookie"]
@@ -687,6 +692,9 @@ def test_pkce_login_logout_and_replay(device, monkeypatch, return_to):
         iter(return_to.values())
     )
     assert client.get("auth/callback", params=args).status_code == 401
+    monkeypatch.setattr(
+        auth, "remote", lambda *a, **kw: {"libraries": [], "assets": []}
+    )
     assert client.get("/api/v1/session").json()["sub"] == "operator"
     assert client.post("auth/logout").status_code == 403
     assert (
@@ -716,6 +724,81 @@ def test_pkce_login_logout_and_replay(device, monkeypatch, return_to):
         ).status_code
         == 400
     )
+
+
+def test_catalog_write_requires_worker_grant_and_manage_token(device, monkeypatch):
+    from tests.test_corvus_publication import provision
+
+    client, oidc, signed, _ = device
+    with TestClient(
+        client.app,
+        base_url=oidc.settings.origin + "/api/v1/",
+        headers={"Authorization": "Bearer publisher"},
+    ) as publisher:
+        provision(publisher, "A")
+        provision(publisher, "B")
+    decision = {
+        "libraries": [{"libraryId": "A"}, {"libraryId": "B"}],
+        "editableLibraryIds": ["A"],
+        "assets": [],
+    }
+    monkeypatch.setattr(auth, "remote", lambda *a, **kw: decision)
+    headers = {"Origin": oidc.settings.origin, "X-Corvus-CSRF": "1"}
+    managing = {
+        **headers,
+        "Authorization": "Bearer "
+        + signed(
+            sub="123", preferred_username="viewer", scope="media:view media:manage"
+        ),
+    }
+    viewing = {
+        **headers,
+        "Authorization": "Bearer " + signed(sub="456", preferred_username="operator"),
+    }
+    sets = "/api/v1/native/picture_sets"
+    body = {"libraryId": "A", "name": "Inspection"}
+    for actor, query in [(viewing, ""), (managing, "?readonly=1")]:
+        assert (
+            client.get("/api/v1/session" + query, headers=actor).json()[
+                "editableLibraryIds"
+            ]
+            == []
+        )
+        assert client.post(sets + query, headers=actor, json=body).status_code == 403
+        assert (
+            client.post(
+                sets + "/membership" + query, headers=actor, json={"picture_ids": []}
+            ).status_code
+            == 200
+        )
+        assert (
+            client.put(
+                "/api/v1/pictures/1/tags" + query, headers=actor, json={"tags": []}
+            ).status_code
+            == 403
+        )
+    assert client.get("/api/v1/session", headers=managing).json()[
+        "editableLibraryIds"
+    ] == ["A"]
+    assert (
+        client.post(sets, headers=managing, json={**body, "libraryId": "B"}).status_code
+        == 404
+    )
+    created = client.post(sets, headers=managing, json=body).json()["picture_set"]["id"]
+    item = sets + "/" + created
+    assert client.patch(
+        item, headers=managing, json={**body, "name": "Accepted"}
+    ).is_success
+    assert (
+        client.get(item, headers=managing, params={"info": True}).json()["name"]
+        == "Accepted"
+    )
+    assert client.delete(item + "?readonly=1", headers=managing).status_code == 403
+    decision["editableLibraryIds"].clear()
+    assert client.delete(item, headers=managing).status_code == 403
+    decision["editableLibraryIds"].append("A")
+    assert client.delete(item, headers=managing).is_success
+    assert client.get(item, headers=managing).status_code == 404
 
 
 def test_unsigned_catalog_iframe_requests_top_level_login(device):

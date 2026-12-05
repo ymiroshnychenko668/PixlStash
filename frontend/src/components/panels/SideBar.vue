@@ -1,5 +1,6 @@
 <script setup>
-import { catalogSetId, catalogSetUrl, catalogPersonalEdits, isDeviceCatalog, workspaceLibraryId } from "../../corvus/profile";
+import { catalogCanEdit, canEditCatalogLibrary } from "../../corvus/catalogPermissions";
+import { catalogSetId, catalogSetUrl, isDeviceCatalog, workspaceLibraryId } from "../../corvus/profile";
 import { withRef } from "../../utils/withRef.js";
 import {
   computed,
@@ -1301,19 +1302,22 @@ function newEntityProjectId(projectId) {
   return projectViewMode.value === "project" ? selectedProjectId.value : null;
 }
 
-const currentCatalogLibrary = computed(() => {
-  if (!isDeviceCatalog) return null;
-  const rows = pictureSets.value;
-  if (workspaceLibraryId) return workspaceLibraryId;
-  if (catalogSetId) return rows.find(s => s.id === catalogSetId)?.libraryId;
-  const libraries = new Set(rows.map(s => s.libraryId));
-  return libraries.size === 1 ? rows[0].libraryId : null;
+const editableCatalogLibraries = computed(() => {
+  if (!isDeviceCatalog) return [];
+  const selected = workspaceLibraryId || pictureSets.value.find(s => s.id === catalogSetId)?.libraryId;
+  return pictureSets.value
+    .filter(s => !s.personal && canEditCatalogLibrary(s.libraryId) && (!selected || s.libraryId === selected))
+    .map(s => ({ value: s.libraryId, label: s.name }));
 });
+const canEditSelectedSet = computed(() =>
+  sidebarCtxSet.value?.personal && canEditCatalogLibrary(sidebarCtxSet.value.libraryId),
+);
 
 function createSet(projectId = undefined) {
   if (isDeviceCatalog) {
-    if (!catalogPersonalEdits || !currentCatalogLibrary.value) return;
-    setEditorSet.value = { libraryId: currentCatalogLibrary.value };
+    const libraries = editableCatalogLibraries.value;
+    if (!libraries.length) return;
+    setEditorSet.value = { libraryId: libraries.length === 1 ? libraries[0].value : null };
     setEditorOpen.value = true;
     return;
   }
@@ -2086,14 +2090,14 @@ function setRunsStopped(ids) {
 async function deleteSetsByIds(ids) {
   if (!ids?.length) return;
 
-  const normalizedIds = Array.from(
+  const normalizedIds = isDeviceCatalog ? [...new Set(ids.map(String))] : Array.from(
     new Set(ids.map((id) => Number(id)).filter((id) => Number.isFinite(id))),
   );
   if (!normalizedIds.length) return;
 
   const single = normalizedIds.length === 1;
   const setName = single
-    ? pictureSets.value.find((s) => Number(s.id) === normalizedIds[0])?.name
+    ? pictureSets.value.find((s) => String(s.id) === String(normalizedIds[0]))?.name
     : null;
   // A training set still being built takes its sheet runs with it.
   const runs = setRunsStopped(normalizedIds);
@@ -2109,7 +2113,10 @@ async function deleteSetsByIds(ids) {
     normalizedIds,
     deletePictureSet,
   );
-  if (deleted.some((id) => selectedSetIdSet.value.has(id))) leaveDeletedView();
+  if (deleted.some((id) => selectedSetIdSet.value.has(id))) {
+    if (isDeviceCatalog) return window.location.assign(catalogSetUrl(null));
+    leaveDeletedView();
+  }
   if (deleted.length) {
     await fetchPictureSets();
     await fetchSidebarData();
@@ -4739,6 +4746,7 @@ defineExpose({
   <PictureSetEditor
     :open="setEditorOpen"
     :set="setEditorSet"
+    :catalog-libraries="editableCatalogLibraries"
     :thumbnailUrl="
       setEditorSet ? (setThumbnails[setEditorSet.id] ?? null) : null
     "
@@ -5908,7 +5916,7 @@ defineExpose({
                   </button>
                   <span class="sidebar-section-title">Sets</span>
                   <span
-                    v-if="!isReadOnly || (catalogPersonalEdits && currentCatalogLibrary)"
+                    v-if="!isReadOnly || editableCatalogLibraries.length"
                     class="sidebar-header-actions sidebar-move-to-project-wrap"
                   >
                     <button
@@ -6521,7 +6529,7 @@ defineExpose({
         >{{ importLabel }}</AppButton
       >
     </div>
-    <div v-if="isReadOnly" class="sidebar-readonly-notice">
+    <div v-if="isReadOnly && !catalogCanEdit" class="sidebar-readonly-notice">
       <v-icon size="12">mdi-lock-outline</v-icon>
       <span class="sidebar-readonly-notice-label">Read-only view</span>
       <span class="sidebar-readonly-notice-sep">&middot;</span>
@@ -6583,7 +6591,7 @@ defineExpose({
         </button>
         <div v-if="sidebarCtxFolderRow.depth > 0 || sidebarCtxFolderRow.kind === 'project'" class="ctx-sep"></div>
       </template>
-      <div v-if="isReadOnly && !sidebarCtxEmpty" class="ctx-readonly-header">
+      <div v-if="isReadOnly && !catalogCanEdit && !sidebarCtxEmpty" class="ctx-readonly-header">
         <span class="ctx-readonly-pill">
           <v-icon size="10">mdi-lock-outline</v-icon>
           Read only
@@ -6988,7 +6996,7 @@ defineExpose({
         </button>
         <button
           class="ctx-item"
-          :disabled="isReadOnly"
+          :disabled="isReadOnly && !canEditSelectedSet"
           @click="
             openSetEditor(sidebarCtxSet);
             closeSidebarCtxMenu();
@@ -7194,7 +7202,7 @@ defineExpose({
         </button>
         <button
           class="ctx-item ctx-item--danger"
-          :disabled="isReadOnly || sidebarCtxSet.locked"
+          :disabled="(isReadOnly && !canEditSelectedSet) || sidebarCtxSet.locked"
           @click="
             deleteSetsByIds(ctxSetDeleteIds);
             closeSidebarCtxMenu();
@@ -7338,7 +7346,7 @@ defineExpose({
       <template v-if="sidebarCtxHeader === 'sets'">
         <button
           class="ctx-item"
-          :disabled="isReadOnly && !(catalogPersonalEdits && currentCatalogLibrary)"
+          :disabled="isReadOnly && !editableCatalogLibraries.length"
           @click="
             createSet();
             closeSidebarCtxMenu();

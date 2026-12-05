@@ -105,7 +105,7 @@
              way it will go, filled when every selected picture already is
              one. A verb, so it stays ink; red marks the state, on the tile. -->
         <AppBarButton
-          v-if="selectedCount > 0 && !isScrapheapView && !isReadOnly"
+          v-if="showTagControls"
           shape="round"
           :icon="favouriteOn ? 'heart' : 'heart-outline'"
           data-verb="favourite"
@@ -335,9 +335,10 @@
 </template>
 
 <script setup>
+import { canEditCatalogSelection } from "../../corvus/catalogPermissions";
 import { withRef } from "../../utils/withRef.js";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { catalogPersonalEdits, isDeviceCatalog } from "../../corvus/profile";
+import { isDeviceCatalog } from "../../corvus/profile";
 import { isReadOnly } from "../../utils/apiClient";
 import { useGenStackPrefsStore } from "../../stores/useGenStackPrefsStore";
 import { useUpscaleStore } from "../../stores/useUpscaleStore";
@@ -766,7 +767,7 @@ function handlePluginMenuEsc(event) {
 // put the caret in its tag field.
 const sidebarStore = useSidebarStore();
 const showTagControls = computed(
-  () => props.selectedCount > 0 && !isScrapheapView.value && (!isReadOnly.value || catalogPersonalEdits),
+  () => props.selectedCount > 0 && !isScrapheapView.value && (!isReadOnly.value || canEditCatalogSelection(props.selectedImageIds, props.allGridImages)),
 );
 
 function openTagInput() {

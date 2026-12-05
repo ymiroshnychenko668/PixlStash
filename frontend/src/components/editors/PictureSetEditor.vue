@@ -39,6 +39,12 @@
             />
           </template>
         </Tooltip>
+        <AppSelect
+          v-if="isDeviceCatalog && !set?.libraryId && catalogLibraries.length > 1"
+          v-model="localSet.libraryId"
+          label="Library"
+          :options="catalogLibraries"
+        />
         <Tooltip v-if="!isDeviceCatalog" :text="isLockedSet ? LOCK_REASON : ''">
           <template #activator="{ props: tipProps }">
             <AppTextarea
@@ -251,6 +257,7 @@ const noticeStore = useNoticeStore();
 const props = defineProps({
   open: { type: Boolean, default: false },
   set: { type: Object, default: null },
+  catalogLibraries: { type: Array, default: () => [] },
   thumbnailUrl: { type: String, default: null },
   backendUrl: { type: String, default: () => API_BASE_URL },
   projects: { type: Array, default: () => [] },
@@ -323,7 +330,7 @@ watch(
 );
 
 const isValid = computed(() => {
-  return localSet.value.name && localSet.value.name.trim().length > 0;
+  return !!localSet.value.name.trim() && (!isDeviceCatalog || !!localSet.value.libraryId);
 });
 
 // Focus and select the name field when dialog opens
@@ -352,6 +359,7 @@ watch(
     if (newSet) {
       localSet.value = {
         id: newSet.id,
+        libraryId: newSet.libraryId,
         name: newSet.name || "",
         description: newSet.description || "",
         project_ids: getEntityProjectIds(newSet),
@@ -385,7 +393,8 @@ watch(
 async function submitSet() {
   if (!isValid.value) return;
   if (isDeviceCatalog) {
-    await saveSetFromEditor({ name: localSet.value.name.trim(), libraryId: props.set.libraryId });
+    const { id, name, libraryId } = localSet.value;
+    await saveSetFromEditor({ id, name: name.trim(), libraryId });
     return;
   }
   // A locked set only accepts an unlock: sending the other (unchanged, but

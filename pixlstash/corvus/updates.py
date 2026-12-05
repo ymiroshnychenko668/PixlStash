@@ -37,7 +37,11 @@ def register_updates(app, identity):
             previous = None
             while True:
                 scope = await run_in_threadpool(identity.authorize, socket)
-                snapshot = (scope.library_ids, frozenset(scope.assets))
+                snapshot = (
+                    scope.library_ids,
+                    scope.editable_library_ids,
+                    frozenset(scope.assets),
+                )
                 if previous is None:
                     await socket.accept()
                 if snapshot != previous:

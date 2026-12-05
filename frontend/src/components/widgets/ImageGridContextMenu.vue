@@ -13,7 +13,7 @@
       @keydown="onMenuKeydown"
     >
       <!-- ── Read-only indicator ───────────────────────────────────── -->
-      <div v-if="isReadOnly" class="ctx-readonly-header">
+      <div v-if="isReadOnly && !catalogCanEdit" class="ctx-readonly-header">
         <span class="ctx-readonly-pill">
           <v-icon size="10">mdi-lock-outline</v-icon>
           Read only
@@ -366,10 +366,11 @@
               v-bind="tipProps"
               type="set"
               placement="right"
-              allow-create
+              :allow-create="!catalogCanEdit || !!catalogSetLibrary"
+              :catalog-library="catalogSetLibrary"
               :subject-ids="selectedImageIds"
               :disabled="!selectedImageIds.length || !!groupingLockReason"
-              :readonly="isReadOnly"
+              :readonly="isReadOnly && !(catalogSelectionEditable && catalogSetLibrary)"
               :locked-set-ids="lockedSetIds"
               @added="emit('added-to-set', $event)"
               @create="delegateWith('create-set', $event)"
@@ -424,7 +425,7 @@
       <template v-if="!isScrapheapView">
         <button
           class="ctx-item"
-          :disabled="!selectedImageIds.length || isReadOnly || !!lockReason"
+          :disabled="!selectedImageIds.length || (isReadOnly && !catalogSelectionEditable) || !!lockReason"
           aria-keyshortcuts="T"
           @click="delegate('open-tag-panel')"
         >
@@ -869,6 +870,7 @@
 </template>
 
 <script setup>
+import { catalogCanEdit, canEditCatalogSelection } from "../../corvus/catalogPermissions";
 import {
   computed,
   nextTick,
@@ -952,6 +954,10 @@ const props = defineProps({
 // The dark-surface skin is tied to overlay invocation - the menu renders over
 // the dark lightbox there and nowhere else.
 const onDark = computed(() => props.lightboxMode);
+const catalogSelectionEditable = computed(() =>
+  canEditCatalogSelection(props.selectedImageIds, [props.contextImage]));
+const catalogSetLibrary = computed(() =>
+  props.selectedImageIds.length === 1 ? props.contextImage?.libraryId : null);
 const isLightboxVideo = computed(() => props.contextImage?.mediaKind === "video");
 const lightboxMediaNoun = computed(() =>
   isLightboxVideo.value ? "video" : "picture",

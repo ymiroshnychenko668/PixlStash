@@ -642,7 +642,8 @@ const listSerial = { n: 0 };
 </script>
 
 <script setup>
-import { catalogPersonalEdits, isDeviceCatalog } from "../../corvus/profile";
+import { canEditCatalogSelection } from "../../corvus/catalogPermissions";
+import { isDeviceCatalog } from "../../corvus/profile";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { isReadOnly, newOperationBatchId } from "../../utils/apiClient";
 import { listTags } from "../../api/tags";
@@ -720,7 +721,8 @@ const showGroups = computed(
   () => showTabs.value && tagGroups.railView === "groups",
 );
 
-const readOnly = computed(() => (isReadOnly.value && !catalogPersonalEdits) || props.locked);
+const readOnly = computed(() => props.locked ||
+  (isReadOnly.value && !canEditCatalogSelection(props.ids, fetchedTagData.value)));
 const pictureIds = computed(() =>
   props.ids.map(Number).filter((id) => Number.isFinite(id) && id > 0),
 );
@@ -728,6 +730,7 @@ const n = computed(() => pictureIds.value.length);
 const many = computed(() => n.value > 1);
 
 const {
+  fetchedTagData,
   fetchedPredictionData,
   predictionReadFailed,
   confidenceByTag,

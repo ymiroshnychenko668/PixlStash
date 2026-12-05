@@ -356,7 +356,7 @@ def make_native_router(vault, authorize, video_reader=None):
         def read(session):
             rows = session.connection().exec_driver_sql(
                 f"""WITH visible AS ({_VISIBLE})
-                    SELECT v.id, v.service_tags, (SELECT json_group_array(tag) FROM {_TAGS})
+                    SELECT v.id, v.library_id, v.service_tags, (SELECT json_group_array(tag) FROM {_TAGS})
                     FROM json_each(:ids) requested JOIN visible v ON v.id=requested.value
                     ORDER BY requested.key""",
                 params,
@@ -364,11 +364,12 @@ def make_native_router(vault, authorize, video_reader=None):
             return [
                 {
                     "id": id,
+                    "libraryId": library,
                     "tags": native_tag_rows(
                         access, id, json.loads(service), json.loads(personal)
                     ),
                 }
-                for id, service, personal in rows
+                for id, library, service, personal in rows
             ]
 
         return vault.db.run_immediate_read_task(read)

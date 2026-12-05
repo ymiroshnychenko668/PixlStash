@@ -882,7 +882,7 @@
                          chip (#1962). An engine is PixlStash's own and is not
                          curated, so its chip stays a chip. -->
                     <span
-                      v-if="isDeviceCatalog || row.file_kind === 'engine'"
+                      v-if="!canEditModel(row) || row.file_kind === 'engine'"
                       class="shelf-chip"
                       :title="shelfTypeLabel(row)"
                       >{{ shelfTypeLabel(row) }}</span
@@ -948,7 +948,7 @@
                            pointing at it turns "guessed" into "confirm", and
                            clicking writes the guess as the owner's answer. -->
                       <button
-                        v-if="!isDeviceCatalog && baseModelCell(row).guess"
+                        v-if="canEditModel(row) && baseModelCell(row).guess"
                         type="button"
                         class="shelf-name-tag shelf-base-guess"
                         :aria-label="`Guessed: confirm ${baseModelCell(row).text} as the base model`"
@@ -1260,6 +1260,7 @@
 
 <script setup>
 import { isDeviceCatalog } from "../../corvus/profile";
+import { catalogCanEdit } from "../../corvus/catalogPermissions";
 import {
   computed,
   nextTick,
@@ -3532,7 +3533,7 @@ onMounted(() => {
 });
 
 function onRowKeydown(row, event) {
-  if (isDeviceCatalog && !["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
+  if (isDeviceCatalog && !["ArrowDown", "ArrowUp", "Enter", " ", "F2"].includes(event.key)) return;
   const drawn = drawnRows.value;
   const index = drawn.findIndex((drawnRow) => drawnRow.key === row.rowKey);
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -3617,8 +3618,12 @@ let editingRow = null;
 let editingSeed = "";
 
 /** Put the field on a row, seeded with the name it shows and selected. */
+function canEditModel(row) {
+  return !isDeviceCatalog || (catalogCanEdit.value && row?.catalogEditable);
+}
+
 function startRename(row) {
-  if (isDeviceCatalog) return;
+  if (!canEditModel(row)) return;
   editingRow = row;
   editingRowKey.value = row.rowKey;
   // Seeded with the SHOWN name, selected, so typing replaces it and an edit is
@@ -3857,7 +3862,7 @@ let editingBaseRow = null;
  * across rescans.
  */
 function startBaseModelEdit(row) {
-  if (isDeviceCatalog) return;
+  if (!canEditModel(row)) return;
   editingBaseRow = row;
   editingBaseKey.value = row.rowKey;
   editingBase.value = baseModelCell(row).text;

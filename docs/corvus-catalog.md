@@ -1,6 +1,6 @@
 # Corvus device catalog
 
-The dedicated FastAPI entry point serves the PixlStash 2.0.4 Vue app. Media, Workflows and Models use the scoped catalog API. Open a published photo in the Lightbox to edit it. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
+The dedicated FastAPI entry point serves the PixlStash 2.0.4 Vue app. Media, Workflows and Models use the scoped catalog API. Open a published image or MP4 in the Lightbox to preview it and select an editor. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
 
 ## Run
 
@@ -16,7 +16,7 @@ Set the printed hub registration UUID as `CORVUS_PIXLSTASH_VAULT_UUID` in both s
 | Setting | Value |
 | --- | --- |
 | `CORVUS_MEDIA_OIDC_ISSUER`, `CORVUS_MEDIA_OIDC_AUDIENCE` | Keycloak realm URL and exchanged access token audience, shared with MediaWorker |
-| `CORVUS_PIXLSTASH_CLIENT_ID`, `CORVUS_PIXLSTASH_CLIENT_SECRET` | Dedicated confidential client with code flow, PKCE S256 and standard token exchange to the MediaServer audience with scope `media:view` |
+| `CORVUS_PIXLSTASH_CLIENT_ID`, `CORVUS_PIXLSTASH_CLIENT_SECRET` | Dedicated confidential client with code flow, PKCE S256 and standard token exchange to the MediaServer audience with `media:view` and optional role-bound `media:manage` for operators |
 | `CORVUS_MEDIA_USER_CLIENTS` | Comma-separated authorized host BFF client IDs. Include the PixlStash client in MediaWorker's allowlist. |
 | `CORVUS_MEDIA_URL` | Internal Worker origin, HTTPS or loopback HTTP |
 | `CORVUS_PIXLSTASH_ORIGIN` | Public HTTPS origin registered with Keycloak. Callback `/auth/callback`, back-channel logout `/auth/backchannel-logout`, post-logout redirect `/`. |
@@ -42,6 +42,8 @@ User mutations require an allowed Origin and `X-Corvus-CSRF: 1`. Each catalog re
 | `assetId=<Worker UUID>` | Opens the native Lightbox after validating the published picture against the selected set and scope. |
 | `readonly=1` | Hides personal editing controls. |
 | `embed=1&parentOrigin=<origin>` | Enables SDK actions for the exact registered frame parent. Select sends `{type:"media.select",assetId}` after rechecking the picture. Close sends `{type:"media.close"}`. The host checks both event origin and source window. |
+
+The PixlStash BFF requests the optional `media:manage` scope for the signed-in user. Worker returns `editableLibraryIds` alongside the visible publications in `GET /v1/access/catalog`. The catalog intersects those IDs with the current view and token scope. `GET /api/v1/session` reports the resulting library grants to the UI. With `readonly=1` the writable set is empty. Operator changes to shared picture fields, workflows and models require the affected library grant on each write.
 
 Outside read-only mode, the stock selection bar edits personal tags and set membership. Use **New set** to create a personal set in the current library. MediaWorker manages the device set and publication tags.
 

@@ -331,7 +331,9 @@ def test_native_grid_lightbox_sidebar_and_asset_share_one_authorized_view(tmp_pa
         )
         assert c.post(
             "native/pictures/tags/bulk_fetch", json={"picture_ids": [picture, foreign]}
-        ).json() == [{"id": picture, "tags": [{"id": None, "tag": "camera"}]}]
+        ).json() == [
+            {"id": picture, "libraryId": "A", "tags": [{"id": None, "tag": "camera"}]}
+        ]
         assert c.get("native/pictures/search", params={"query": "my blue"}).json() == []
         assert (
             c.get("native/pictures/stream", params={"set_id": private}).status_code
