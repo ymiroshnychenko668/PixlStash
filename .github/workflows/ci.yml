@@ -534,6 +534,7 @@ jobs:
           tests/test_corvus_material.py
           tests/test_corvus_pinterest.py
           tests/test_corvus_publication.py
+          tests/test_corvus_rollback.py
           tests/test_corvus_video_access.py
           tests/test_corvus_video_publication.py
           tests/test_cpu_query_encoders.py

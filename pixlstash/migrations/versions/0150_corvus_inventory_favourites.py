@@ -2,6 +2,8 @@
 
 from alembic import op
 
+from pixlstash.corvus.rollback import restore_archived_table, downgrade_table
+
 revision = "0150_corvus_inventory_favourites"
 down_revision = "0149_corvus_catalog_fields"
 branch_labels = None
@@ -9,6 +11,8 @@ depends_on = None
 
 
 def upgrade():
+    if restore_archived_table("corvus_inventory_favourite"):
+        return
     op.execute("""
         CREATE TABLE IF NOT EXISTS corvus_inventory_favourite (
             issuer TEXT NOT NULL, subject TEXT NOT NULL,
@@ -21,4 +25,4 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("corvus_inventory_favourite")
+    downgrade_table("corvus_inventory_favourite")

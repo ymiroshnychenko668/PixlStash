@@ -45,7 +45,9 @@ User mutations require an allowed Origin and `X-Corvus-CSRF: 1`. Each catalog re
 
 The PixlStash BFF requests the optional `media:manage` scope for the signed-in user. Worker returns `editableLibraryIds` alongside the visible publications in `GET /v1/access/catalog`. The catalog intersects those IDs with the current view and token scope. `GET /api/v1/session` reports the resulting library grants to the UI. With `readonly=1` the writable set is empty. Operator changes to shared picture fields, workflows and models require the affected library grant on each write.
 
-Outside read-only mode, the stock selection bar edits personal tags and set membership. Use **New set** to create a personal set in the current library. MediaWorker manages the device set and publication tags.
+In **Global** → **All Pictures**, **Import** lets an operator choose an editable destination library for JPEG or PNG files. The client streams each file to `POST /api/v1/native/pictures/import?workspaceLibraryId=…&title=…` using its MIME type and a per-file `Idempotency-Key`. Poll `GET /api/v1/native/pictures/import/{assetId}` in the same context for the receipt. `DELETE /api/v1/native/pictures/{pictureId}` removes a published material through Worker. Both operations use the signed-in user's view and manage grants.
+
+The selection bar edits tags, scores and set membership for the selected pictures. Picture scores and hearts belong to the picture in its library. Tags and user-created sets are personal. **New set** accepts a name, description, icon and colour. MediaWorker owns the device set and publication tags. Workflows and Models support scoped metadata edits and keep their favourites by issuer and subject.
 
 For the workspace iframe, pass `returnTo` with the complete shell URL. Anonymous frames send `workspace.login` to their registered parent. The shell opens `/auth/login?returnTo=…` on the catalog origin. The code flow returns to the configured shell’s `/workspace/pixlstash` with its optional `libraryId`, `attemptRef`, `assetId`, `filters` and `readonly`. For a standalone SDK login tab, use `/auth/login?return_to=…` with the URL-encoded local gallery path and query.
 
@@ -85,6 +87,18 @@ Identical retries preserve the result. Conflicting inputs and stale versions rec
 For video, Worker publishes a complete asset authorized for that library and context. An archive interval with narrower permissions needs its own scoped asset. On each original or Range request, the catalog checks visibility and streams `/v1/libraries/{libraryId}/assets/{assetId}/content` from Worker with the current viewer’s bearer and active attempt and filters. It checks the response against the published digest and size. The original stays in Worker.
 
 The optional personal Pinterest source has its own authorization, scopes, encrypted connection state and release check. [Pinterest setup and acceptance](corvus-pinterest.md)
+
+## Upgrade and rollback
+
+Configure the role-bound OIDC scopes first, then deploy the Worker granting `editableLibraryIds` and serving the scoped material routes, then PixlStash. Revisions `0149_corvus_catalog_fields` and `0150_corvus_inventory_favourites` add the library-scoped fields and personal workflow/model favourites. Take a coordinated backup of the hub, vault and service state before replacing the catalog package.
+
+To return to the `0148_corvus_catalog` release, stop the device catalog and run this command **with the package that supplies the rollback tool**. Use the existing state directory, vault path and registered UUID from that deployment.
+
+```sh
+python -m pixlstash.corvus.rollback --state-dir "$state_dir" --vault "$vault_path" --vault-uuid "$vault_uuid"
+```
+
+Start the 0148 package only after the command succeeds. It can continue serving and updating the compatible records. The tool takes the catalog writer lock and verifies the registered vault on the migration connection. In a single transaction Alembic renames the two added tables to `corvus_rollback_catalog_field` and `corvus_rollback_inventory_favourite` when present, and downgrades the schema. Repeating the command at 0148 is safe. To upgrade again, open the same vault with the package that supplies this tool or a compatible later version. Its migrations restore the archived rows. Keep the standard version and fingerprint checks enabled throughout.
 
 ## Checks
 

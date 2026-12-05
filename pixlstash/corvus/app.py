@@ -303,9 +303,8 @@ def create_app(vault, identity, state_dir, frontend=None):
 
 
 @contextmanager
-def open_device_vault(state_dir, root, expected_uuid=None):
+def registered_device_vault(state_dir, root, expected_uuid=None):
     from pixlstash.hub.bootstrap import bootstrap_hub, registered_vault_path
-    from pixlstash.vault import Vault
 
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -326,16 +325,26 @@ def open_device_vault(state_dir, root, expected_uuid=None):
             raise ValueError(
                 "The active hub registration does not match the configured device vault"
             )
+        yield registered_vault_path(hub.hub, hub.library, hub)
+
+
+@contextmanager
+def open_device_vault(state_dir, root, expected_uuid=None):
+    from pixlstash.vault import Vault
+
+    with registered_device_vault(state_dir, root, expected_uuid) as registration:
         (root / ".corvus-device-vault").touch(mode=0o600, exist_ok=True)
         vault = Vault(
-            registered_vault_path(hub.hub, hub.library, hub),
+            registration,
             disable_background_workers=True,
             daily_snapshots_enabled=False,
             force_cpu=True,
             corvus_catalog=True,
         )
-        stack.callback(vault.close)
-        yield vault
+        try:
+            yield vault
+        finally:
+            vault.close()
 
 
 def main():

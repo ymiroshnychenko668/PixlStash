@@ -188,6 +188,12 @@ def run_migrations_online() -> None:
             compare_type=True,
             render_as_batch=True,
         )
+        # The device rollback only renames its two extension tables. Its caller
+        # holds BEGIN IMMEDIATE and keeps foreign keys enforced for the whole
+        # downgrade, including Alembic's version updates.
+        if config.attributes.get("corvus_rollback_0148"):
+            context.run_migrations()
+            return
         with _foreign_keys_suspended(supplied_connection):
             with context.begin_transaction():
                 context.run_migrations()
