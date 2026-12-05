@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints
 # Membership and publication are checked even for direct file requests.
 _VISIBLE = """
     SELECT p.id, p.original_file_name AS title, p.file_path, p.format,
-           p.width, p.height, p.size_bytes, p.created_at, p.imported_at, a.asset_id, a.library_id, a.service_tags,
+           p.score, p.favourite, p.width, p.height, p.size_bytes, p.created_at, p.imported_at, a.asset_id, a.library_id, a.service_tags,
            a.attributes, l.set_id
     FROM json_each(:assets) grant_row
     JOIN corvus_publication a ON a.asset_id = json_extract(grant_row.value, '$[0]')
