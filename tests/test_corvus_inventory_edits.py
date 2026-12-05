@@ -96,3 +96,71 @@ def test_operator_updates_only_scoped_cards_and_model_metadata(tmp_path):
         access.assets = [("hidden", "other", foreign, 1)]
         assert client.patch(path, json={"name": "Gone"}).status_code == 404
         assert patch({"ids": [11], "display_name": "Gone"}).status_code == 404
+
+
+def test_hide_and_personal_favourites_follow_the_scoped_inventory(tmp_path):
+    from types import SimpleNamespace
+
+    access = SimpleNamespace(
+        iss="issuer",
+        sub="editor",
+        sid="session",
+        assets=[],
+        library_ids=["red", "other"],
+        editable_library_ids=frozenset(["red"]),
+    )
+    with native_inventory(tmp_path, access, None) as (client, hub, vault):
+        red, other = (provision(client, key) for key in access.library_ids)
+        visible, hidden = (
+            publish(client, "red", "frame", red),
+            publish(client, "other", "hidden", other),
+        )
+        key, foreign_workflow = seed_native_inventory(
+            hub, vault, red, other, visible, hidden
+        )
+        access.assets = [("frame", "red", visible, 1), ("hidden", "other", hidden, 1)]
+
+        def hide(ids, hidden):
+            return client.put(
+                "native/models/hidden", json={"ids": ids, "hidden": hidden}
+            )
+
+        def mark(kind, keys, yes):
+            return client.put(
+                "native/favourites", json={"kind": kind, "keys": keys, "favourite": yes}
+            )
+
+        digest = "d" * 64
+        assert hide([10, 11], True).json() == {"hidden_models": [10, 11]}
+        assert hide([11, 12], False).status_code == 403
+        assert hide([10], False).json() == {"hidden_models": [11]}
+        assert mark("model", [digest], True).json()["model"] == [digest]
+        assert mark("workflow", [key], True).json()["workflow"] == [key]
+        assert mark("workflow", [key, foreign_workflow], False).status_code == 403
+        assert mark("model", [digest, "e" * 64], False).status_code == 403
+        assert mark("workflow", ["no-such-document"], True).status_code == 404
+        access.editable_library_ids = frozenset()
+        assert hide([11], False).status_code == 403
+        assert mark("workflow", [key], False).status_code == 403
+        access.sub = "viewer"
+        assert client.get("native/favourites").json() == {
+            "model": [],
+            "workflow": [],
+            "set": [],
+        }
+        assert any(
+            m["id"] == 11 and m["hidden"]
+            for m in client.get("native/adapters").json()["adapters"]
+        )
+        access.sub = "editor"
+        access.assets = []
+        assert client.get("native/favourites").json() == {
+            "model": [],
+            "workflow": [],
+            "set": [],
+        }
+        access.assets = [("frame", "red", visible, 1)]
+        access.editable_library_ids = frozenset(["red"])
+        assert mark("model", [digest], False).json()["model"] == []
+        assert mark("workflow", [key], False).json()["workflow"] == []
+        assert hide([11], False).json() == {"hidden_models": []}

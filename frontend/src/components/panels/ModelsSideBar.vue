@@ -20,7 +20,7 @@
       type="button"
       class="msb-slot"
       aria-haspopup="dialog"
-      aria-label="Manage model folders"
+      :aria-label="isDeviceCatalog ? 'View model folders' : 'Manage model folders'"
       data-testid="models-folder-slot"
       @click="ask('manage-folders', $event.currentTarget)"
     >
@@ -494,7 +494,7 @@ const PLACES = [
 const count = (n) => (n == null ? "" : n.toLocaleString());
 
 const placeRows = computed(() =>
-  PLACES.filter(place => !isDeviceCatalog || ["all","recent"].includes(place.id)).map((place) => {
+  PLACES.filter(place => !isDeviceCatalog || ["all","recent","favourites"].includes(place.id)).map((place) => {
     const n = store.placeCounts[place.id];
     const waiting = place.id === "loose" && !store.setsKnown;
     return {

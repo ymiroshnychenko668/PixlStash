@@ -80,7 +80,7 @@
             />
           </div>
           <!-- Templates are not favourites; the box is Mine's alone. -->
-          <div v-if="!isDeviceCatalog && !onTemplates" class="tbm-section">
+          <div v-if="!onTemplates" class="tbm-section">
             <label class="tbm-check fm-check">
               <input
                 type="checkbox"
@@ -155,7 +155,7 @@
             >
           </button>
           <!-- The Sort panel's Favourites first box, Mine's alone there too. -->
-          <template v-if="!isDeviceCatalog && !onTemplates">
+          <template v-if="!onTemplates">
             <div class="ctx-sep" role="separator"></div>
             <button
               type="button"
@@ -541,14 +541,26 @@
       />
     </div>
 
-    <div v-if="isDeviceCatalog && catalogCanEdit && onlyCard?.catalogEditable" class="selbar-float wfv-pill-host">
-      <div class="selbar" role="toolbar" aria-label="Selected workflow">
-        <AppButton size="sm" variant="ghost" icon-left="pencil" @click="startRename">Rename workflow</AppButton>
-        <AppButton size="sm" variant="ghost" @click="hideSelected(onlyCard.hidden)">
-          {{ onlyCard.hidden ? "Show workflow" : "Hide workflow" }}
-        </AppButton>
+    <div v-if="isDeviceCatalog && catalogSelectionEditable" ref="catalogActionsEl" class="selbar-float wfv-pill-host">
+      <div class="selbar" role="toolbar" aria-label="Selected workflows">
+        <AppBarButton v-if="onlyCard" icon-only icon="pencil" tooltip="Rename workflow" @click="startRename" />
+        <AppBarButton v-if="onlyCard" icon-only icon="note-edit-outline" tooltip="Edit workflow notes" @click="openNotes" />
+        <AppBarButton icon-only icon="heart-outline" :active="favourites.allFavourite('workflow', store.selectedKeys)"
+          tooltip="Toggle favourite workflows" @click="toggleFavourites(store.selectedKeys)" />
+        <AppBarButton icon-only :icon="selectionHidden ? 'eye-outline' : 'eye-off-outline'"
+          :tooltip="selectionHidden ? 'Show selected workflows' : 'Hide selected workflows'"
+          @click="hideSelected(selectionHidden)" />
       </div>
     </div>
+
+    <AppDialog :open="!!notesCard" title="Workflow notes" :subtitle="notesCard?.name" size="sm" @close="notesCard = null">
+      <AppTextarea v-model="notesDraft" label="Notes" />
+      <p v-if="notesError" role="alert">{{ notesError }}</p>
+      <template #footer>
+        <AppButton size="sm" variant="ghost" @click="notesCard = null">Cancel</AppButton>
+        <AppButton size="sm" variant="primary" :disabled="notesSaving" @click="saveNotes">Save notes</AppButton>
+      </template>
+    </AppDialog>
 
     <!-- Rename needs somewhere to type, and the card has nowhere: its name row
          is one line of four in a fixed block, and an inline field there would
@@ -593,6 +605,7 @@
 <script setup>
 import { isDeviceCatalog } from "../../corvus/profile";
 import { catalogCanEdit } from "../../corvus/catalogPermissions";
+import { useBottomAnchor } from "../../composables/useBottomAnchor";
 /**
  * The Workflows grid (v1.12 Workflows & Recipes, F1a) — on `/workflows` since
  * F1b retired the shelf. See `docs/frontend_architecture.md` §5.
@@ -615,7 +628,7 @@ import { VIcon, VMenu } from "vuetify/components";
 
 import { existingWorkflow, importWorkflow } from "../../api/comfyui";
 import { listImportFolders } from "../../api/folders";
-import { exportWorkflow, workflowCoverUrl } from "../../api/workflows";
+import { exportWorkflow, patchWorkflowCard, workflowCoverUrl } from "../../api/workflows";
 import { openWorkflowInComfyui } from "../../composables/useComfyuiOpen";
 import { useConfirm } from "../../composables/useConfirm";
 import {
@@ -658,6 +671,7 @@ import WorkflowTemplatesPanel from "../panels/WorkflowTemplatesPanel.vue";
 import ActionReceipt from "../widgets/ActionReceipt.vue";
 import AppBarButton from "../widgets/AppBarButton.vue";
 import AppButton from "../widgets/AppButton.vue";
+import AppTextarea from "../widgets/AppTextarea.vue";
 import AppDialog from "../widgets/AppDialog.vue";
 import AppInput from "../widgets/AppInput.vue";
 import InspectorEdgeTab from "../widgets/InspectorEdgeTab.vue";
@@ -1067,8 +1081,8 @@ watch(
 
 onMounted(async () => {
   store.fetchCards();
-  if (isDeviceCatalog) return;
   favourites.ensureLoaded();
+  if (isDeviceCatalog) return;
   try {
     const body = await listImportFolders();
     watchedFolder.value = (body?.folders ?? [])[0] ?? null;
@@ -1386,7 +1400,7 @@ function moveCursor(index) {
 }
 
 function onKeyDown(event) {
-  if (isDeviceCatalog && ["Delete","Backspace","h","ContextMenu"].includes(event.key)) return;
+  if (isDeviceCatalog && ["Delete","Backspace","ContextMenu"].includes(event.key)) return;
   // The sort popover owns its own keys, Escape included.
   if (sortMenuOpen.value) return;
   const entry = flatRows.value[cursorIndex.value];
@@ -1520,7 +1534,7 @@ function onBackgroundKeyDown(event) {
  * unfavourites leaves the grid, so the selection is pruned with it.
  */
 function toggleFavourites(keys) {
-  if (isDeviceCatalog) return;
+  if (isDeviceCatalog && (!catalogCanEdit.value || keys.some(key => !store.cards.find(card => card.id === key)?.catalogEditable))) return;
   const on = !favourites.allFavourite("workflow", keys);
   favourites.toggle("workflow", keys);
   store.keepSelectionOnScreen();
@@ -1690,6 +1704,34 @@ function closeRename() {
  * the card would stop following the workflow from then on, invisibly.
  * Emptying the field clears the stored name back to the generated one.
  */
+const catalogActionsEl = ref(null);
+useBottomAnchor("catalog-workflow-actions", catalogActionsEl);
+const catalogSelectionEditable = computed(() => catalogCanEdit.value && store.selectedCards.length > 0 &&
+  store.selectedCards.length === store.selectedKeys.length && store.selectedCards.every(card => card.catalogEditable));
+const selectionHidden = computed(() => store.selectedCards.every(card => card.hidden));
+const notesCard = ref(null);
+const notesDraft = ref("");
+const notesError = ref("");
+const notesSaving = ref(false);
+function openNotes() {
+  notesCard.value = onlyCard.value;
+  notesDraft.value = onlyCard.value?.notes ?? "";
+  notesError.value = "";
+}
+async function saveNotes() {
+  if (!notesCard.value || notesSaving.value) return;
+  notesSaving.value = true;
+  try {
+    await patchWorkflowCard(notesCard.value.id, { notes: notesDraft.value.trim() || null });
+    notesCard.value = null;
+    await store.refetch();
+  } catch (err) {
+    notesError.value = errorMessage(err, "Could not save these notes.");
+  } finally {
+    notesSaving.value = false;
+  }
+}
+
 function startRename() {
   const card = onlyCard.value;
   if (!card) return;

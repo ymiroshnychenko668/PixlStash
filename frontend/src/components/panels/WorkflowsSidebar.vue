@@ -70,7 +70,7 @@ const placeRows = computed(() => {
     favourites: store.favouriteCount,
     recent: store.recentCount,
   };
-  return PLACES.filter(place => !isDeviceCatalog || place.id !== "favourites").map((place) => ({
+  return PLACES.map((place) => ({
     ...place,
     count: counts[place.id],
     // All workflows is the absence of a filter, so a lit facet puts it out.

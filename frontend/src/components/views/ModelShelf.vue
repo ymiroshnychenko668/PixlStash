@@ -1161,6 +1161,19 @@
         @hide-sets="store.toggleHiddenSets(hideableSets)"
       />
     </div>
+    <div v-if="isDeviceCatalog && isShelfTab && catalogSelectionEditable" ref="selFloatEl" class="selbar-float">
+      <div class="selbar" role="toolbar" aria-label="Selected models">
+        <span class="selbar-count">{{ store.selectedRows.length }}</span>
+        <AppBarButton v-if="store.selectedRows.length === 1" icon="pencil" icon-only tooltip="Rename model" @click="startRenameSelected" />
+        <AppBarButton icon="shape-outline" icon-only tooltip="Set kind" @click="editVerb = 'kind'" />
+        <AppBarButton icon="layers-outline" icon-only tooltip="Set base model" @click="editVerb = 'base-model'" />
+        <AppBarButton icon="tag-text-outline" icon-only tooltip="Set trigger words" @click="editVerb = 'trigger-words'" />
+        <AppBarButton icon="heart-outline" icon-only :active="store.allFavouriteTargets(store.favouriteTargets())"
+          tooltip="Toggle favourite models" @click="store.toggleFavourites(store.favouriteTargets())" />
+        <AppBarButton :icon="selectionHidden ? 'eye-outline' : 'eye-off-outline'" icon-only
+          :tooltip="selectionHidden ? 'Show selected models' : 'Hide selected models'" @click="store.toggleHiddenModels(store.selectedModels)" />
+      </div>
+    </div>
     <ReplaceMissingDialog
       :open="replacingHeads.length > 0"
       :heads="replacingHeads"
@@ -1261,6 +1274,7 @@
 <script setup>
 import { isDeviceCatalog } from "../../corvus/profile";
 import { catalogCanEdit } from "../../corvus/catalogPermissions";
+import { useBottomAnchor } from "../../composables/useBottomAnchor";
 import {
   computed,
   nextTick,
@@ -2373,7 +2387,9 @@ function shelfOwnsTheKey(event) {
  * them, once per repeat.
  */
 function onShelfKeydown(event) {
-  if (isDeviceCatalog && event.key !== "Escape") return;
+  if (isDeviceCatalog && !(event.key === "Escape" ||
+      ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") ||
+      (isFavouriteKey(event) && catalogSelectionEditable.value))) return;
   // H toggles a favourite (#1578), before the Escape/Delete gate below, which
   // would otherwise return first. Claimed only when the shelf owns the key.
   if (isFavouriteKey(event)) {
@@ -2562,7 +2578,7 @@ const ownSelection = computed(() => store.selectedRows);
 
 onMounted(() => window.addEventListener("keydown", onShelfKeydown));
 // The favourites are read once for the shelf; the store shares that read.
-onMounted(() => !isDeviceCatalog && favourites.ensureLoaded());
+onMounted(() => favourites.ensureLoaded());
 onUnmounted(() => window.removeEventListener("keydown", onShelfKeydown));
 
 // ── Hand-made workflow sets (#1520) ─────────────────────────────────────────
@@ -2600,6 +2616,7 @@ const setBarRef = ref(null);
 // rather than through the bottom-anchor registry: the pills never registered
 // there, and doing so would move the notice stack as well.
 const selFloatEl = ref(null);
+useBottomAnchor("catalog-model-actions", computed(() => isDeviceCatalog ? selFloatEl.value : null));
 const selFloatHeight = ref(0);
 let selFloatObserver = null;
 watch(
@@ -3618,6 +3635,10 @@ let editingRow = null;
 let editingSeed = "";
 
 /** Put the field on a row, seeded with the name it shows and selected. */
+const catalogSelectionEditable = computed(() => catalogCanEdit.value && store.selectedRows.length > 0 &&
+  store.selectedRows.every(row => row.catalogEditable));
+const selectionHidden = computed(() => store.selectedRows.every(row => store.hiddenModelIds.has(row.id)));
+
 function canEditModel(row) {
   return !isDeviceCatalog || (catalogCanEdit.value && row?.catalogEditable);
 }

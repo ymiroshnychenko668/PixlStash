@@ -222,7 +222,7 @@
       <!-- The favourite leads the row (#1578): filled when it is one, and the
            outline on the pointer's card. Its own button, so it takes the
            click here; the row is `pointer-events: none` around it. -->
-      <FavouriteHeart v-if="!isDeviceCatalog"
+      <FavouriteHeart v-if="!isDeviceCatalog || (catalogCanEdit && card.catalogEditable)"
         variant="cover"
         :on="favourite"
         :label="card.name"
@@ -271,6 +271,7 @@
 <script setup>
 import { useCatalogEditor } from "../../corvus/useCatalogEditor";
 import { isDeviceCatalog } from "../../corvus/profile";
+import { catalogCanEdit } from "../../corvus/catalogPermissions";
 // The uniform workflow card (v1.12 Workflows & Recipes, "The same in all three
 // alternatives"). A cover at a fixed 6:5 whose tracks come from the strip it
 // was handed - one picture across the whole box, two as a pair of columns,

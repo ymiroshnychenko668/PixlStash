@@ -11,7 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from pixlstash.corvus.editor import editor_sources
 from pixlstash.corvus.identity import require_catalog_edit
-from pixlstash.corvus.inventory_fields import can_edit, read_fields, write_fields
+from pixlstash.corvus.inventory_fields import (
+    can_edit,
+    read_fields,
+    write_fields,
+    saved_favourites,
+    change_favourites,
+)
+from pixlstash.routes.favourites import FavouritesRequest
 from pixlstash.corvus.gallery import _SETS, _VISIBLE, _scope, _set
 from pixlstash.corvus.workflow_prompt import (
     graph_json,
@@ -26,6 +33,7 @@ from pixlstash.routes.model_shelf import (
     CURATABLE_CAPABILITIES,
     FILE_KINDS,
     ModelEditRequest,
+    ModelsHiddenRequest,
     ModelResponse,
 )
 from pixlstash.routes.workflows import (
@@ -384,6 +392,7 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
         for key, detail in details.items():
             fields = annotations.get(key, {})
             card = detail["card"]
+            card["notes"] = fields.get("notes")
             card["catalogEditable"] = can_edit(access, libraries[key])
             card["name"] = fields.get("name") or card["name"]
             detail["hidden"] = card["hidden"] = bool(fields.get("hidden"))
@@ -539,6 +548,69 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
                 model["base_model_source"] = "user"
         return models, libraries
 
+    def model_selection(access, set_id, ids):
+        models, libraries = read_models(access, set_id)
+        selected = [model for model in models if model["id"] in ids]
+        if len(selected) != len(ids):
+            raise HTTPException(404, "Model not found")
+        if any(model["file_kind"] == "engine" for model in selected):
+            raise HTTPException(409, "Built-in engines cannot be edited")
+        return selected, {
+            model["sha256"]: libraries[model["sha256"]] for model in selected
+        }
+
+    @router.put("/models/hidden")
+    def hide_models(
+        payload: ModelsHiddenRequest,
+        set_id: int | None = Depends(selected_set),
+        access=Depends(authorize),
+    ):
+        require_catalog_edit(access)
+        _, targets = model_selection(access, set_id, set(payload.ids))
+        write_fields(vault, access, "model", targets, {"hidden": payload.hidden})
+        models, _ = read_models(access, set_id)
+        return {"hidden_models": sorted(m["id"] for m in models if m["hidden"])}
+
+    def favourite_libraries(request, access, set_id, kind):
+        if kind == "workflow":
+            return catalog_workflows(request, access, set_id)[1]
+        if kind == "model":
+            return read_models(access, set_id)[1]
+        raise HTTPException(400, "Expected model or workflow favourites")
+
+    @router.get("/favourites")
+    def favourites(
+        request: Request,
+        set_id: int | None = Depends(selected_set),
+        access=Depends(authorize),
+    ):
+        saved = saved_favourites(vault, access)
+        result = {"workflow": [], "model": [], "set": []}
+        for kind in {row[0] for row in saved}:
+            libraries = favourite_libraries(request, access, set_id, kind)
+            result[kind] = sorted(
+                {
+                    key
+                    for entity, key, library in saved
+                    if entity == kind and library in libraries.get(key, ())
+                }
+            )
+        return result
+
+    @router.put("/favourites")
+    def set_favourites(
+        request: Request,
+        payload: FavouritesRequest,
+        set_id: int | None = Depends(selected_set),
+        access=Depends(authorize),
+    ):
+        require_catalog_edit(access)
+        libraries = favourite_libraries(request, access, set_id, payload.kind)
+        change_favourites(
+            vault, access, payload.kind, payload.keys, libraries, payload.favourite
+        )
+        return favourites(request, set_id, access)
+
     @router.patch("/models")
     def edit_models(
         payload: ModelEditRequest,
@@ -568,18 +640,12 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
             changes["capabilities"] = list(dict.fromkeys(changes["capabilities"] or []))
         if "suggest_kind" in changes and changes["suggest_kind"] is None:
             raise HTTPException(400, "Expected a kind suggestion preference")
-        models, libraries = read_models(access, set_id)
-        selected = [model for model in models if model["id"] in ids]
-        if len(selected) != len(ids):
-            raise HTTPException(404, "Model not found")
+        selected, writes = model_selection(access, set_id, ids)
         for model in selected:
-            if model["file_kind"] == "engine":
-                raise HTTPException(409, "Built-in engines cannot be edited")
             if changes.get(
                 "file_kind", model["file_kind"]
             ) == "adapter" and not changes.get("kind", model["kind"]):
                 raise HTTPException(400, "Choose an adapter algorithm")
-        writes = {model["sha256"]: libraries[model["sha256"]] for model in selected}
         sent = list(changes)
         if "file_kind" in changes or "suggest_kind" in changes:
             changes["kind_decided"] = not changes.pop("suggest_kind", False)

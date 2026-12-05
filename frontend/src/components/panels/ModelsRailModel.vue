@@ -9,11 +9,11 @@
         <button
           v-if="!isDeviceCatalog || (catalogCanEdit && row.catalogEditable)" class="mrs-icon"
           type="button"
-          aria-label="Edit name, type and base model…"
+          :aria-label="isDeviceCatalog ? 'Rename model' : 'Edit name, type and base model…'"
           data-testid="mrm-rename"
           @click="store.requestVerb('rename')"
         >
-          <Tooltip text="Edit name, type and base model…" activator="parent" />
+          <Tooltip :text="isDeviceCatalog ? 'Rename model' : 'Edit name, type and base model…'" activator="parent" />
           <v-icon size="14" aria-hidden="true">mdi-pencil-outline</v-icon>
         </button>
       </template>

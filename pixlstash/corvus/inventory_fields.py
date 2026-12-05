@@ -2,6 +2,8 @@
 
 import json
 
+from fastapi import HTTPException
+
 from pixlstash.corvus.identity import require_catalog_edit
 
 
@@ -50,6 +52,48 @@ def write_fields(vault, access, entity, libraries_by_id, changes):
                DO UPDATE SET value=excluded.value""",
             values,
         )
+        session.commit()
+
+    vault.db.run_task(write)
+
+
+def saved_favourites(vault, access):
+    return vault.db.run_immediate_read_task(
+        lambda session: (
+            session.connection()
+            .exec_driver_sql(
+                """SELECT entity,catalog_id,library_id FROM corvus_inventory_favourite
+               WHERE issuer=? AND subject=? ORDER BY entity,catalog_id""",
+                (access.iss, access.sub),
+            )
+            .all()
+        )
+    )
+
+
+def change_favourites(vault, access, kind, keys, libraries, favourite):
+    rows = []
+    for key in set(keys):
+        if not libraries.get(key):
+            raise HTTPException(404, "Catalog item not found")
+        for library in libraries[key]:
+            require_catalog_edit(access, library)
+            rows.append((access.iss, access.sub, kind, key, library))
+
+    def write(session):
+        conn = session.connection()
+        if favourite:
+            conn.exec_driver_sql(
+                """INSERT OR IGNORE INTO corvus_inventory_favourite
+                   (issuer,subject,entity,catalog_id,library_id) VALUES (?,?,?,?,?)""",
+                rows,
+            )
+        else:
+            conn.exec_driver_sql(
+                """DELETE FROM corvus_inventory_favourite
+                   WHERE issuer=? AND subject=? AND entity=? AND catalog_id=? AND library_id=?""",
+                rows,
+            )
         session.commit()
 
     vault.db.run_task(write)
