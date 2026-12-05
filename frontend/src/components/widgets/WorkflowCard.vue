@@ -213,6 +213,9 @@
         icon-left="play"
         :disabled="editor.opening.value"
         aria-keyshortcuts="R"
+        @keydown.enter.stop
+        @keydown.space.stop
+        @keydown.r.exact.stop.prevent="!$event.repeat && editor.launch()"
         @click.stop="editor.launch"
       >Run it…</AppButton>
       <span v-if="isDeviceCatalog && editor.error.value" role="alert">{{ editor.error.value }}</span>
