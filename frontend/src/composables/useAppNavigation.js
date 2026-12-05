@@ -1,6 +1,7 @@
 import { MODEL_SHELF_ROUTES, WORKFLOW_ROUTES } from "../router/routeNames";
 import { computed, nextTick, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { catalogWorkspaces } from "../corvus/profile";
 import { isReadOnly } from "../utils/apiClient";
 import { useSelectionStore } from "../stores/useSelectionStore";
 import { useProjectStore } from "../stores/useProjectStore";
@@ -417,7 +418,7 @@ export function useAppNavigation({ onClearSearch, onNavigated } = {}) {
   // than the component keeps the decision in the one place that already answers
   // "is the shelf showing".
   const isModelsView = computed(
-    () => !isReadOnly.value && MODEL_SHELF_ROUTES.includes(route.name),
+    () => (!isReadOnly.value || catalogWorkspaces) && MODEL_SHELF_ROUTES.includes(route.name),
   );
 
   // The workflow library is a destination on the same reasoning: it lists
@@ -426,7 +427,7 @@ export function useAppNavigation({ onClearSearch, onNavigated } = {}) {
   // /workflows route is owner-only, so a READ session mounting it would only
   // fire requests its credential can never satisfy.
   const isWorkflowsView = computed(
-    () => !isReadOnly.value && WORKFLOW_ROUTES.includes(route.name),
+    () => (!isReadOnly.value || catalogWorkspaces) && WORKFLOW_ROUTES.includes(route.name),
   );
 
   // …and a pasted /models URL is bounced to the library rather than left on a
@@ -456,8 +457,7 @@ export function useAppNavigation({ onClearSearch, onNavigated } = {}) {
     ([readOnly, name]) => {
       if (
         readOnly &&
-        (MODEL_SHELF_ROUTES.includes(name) ||
-          WORKFLOW_ROUTES.includes(name) ||
+        ((!catalogWorkspaces && (MODEL_SHELF_ROUTES.includes(name) || WORKFLOW_ROUTES.includes(name))) ||
           name === "insights" ||
           name === "moves" ||
           name === "inbox")

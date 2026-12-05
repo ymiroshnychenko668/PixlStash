@@ -118,7 +118,12 @@ def test_authorized_documents_serve_the_built_pixlstash_entry(device, monkeypatc
         },
     )
     viewer = {"Authorization": "Bearer " + signed()}
-    for path in ("/", f"/set/{collection}"):
+    for path in (
+        "/",
+        f"/set/{collection}",
+        f"/workflows?set_id={collection}",
+        f"/models?set_id={collection}",
+    ):
         document = client.request("GET", path, headers=viewer)
         assert document.status_code == 200
         assert 'name="pixlstash-profile" content="corvus"' in document.text
@@ -354,6 +359,113 @@ def test_native_document_and_media_intersect_worker_selection(device, monkeypatc
     )
 
 
+def test_editor_requires_a_scoped_publication_and_current_worker_section(
+    device, monkeypatch
+):
+    from tests.test_corvus_gallery import publish
+    from tests.test_corvus_publication import provision
+
+    client, oidc, signed, _ = device
+    library = "11111111-1111-4111-8111-111111111111"
+    asset = "22222222-2222-4222-8222-222222222222"
+    with TestClient(
+        client.app,
+        base_url=oidc.settings.origin + "/api/v1/",
+        headers={"Authorization": "Bearer publisher"},
+    ) as publisher:
+        collection = provision(publisher, library)
+        picture = publish(publisher, library, asset, collection)
+
+    viewer = {"Authorization": "Bearer " + signed()}
+    bearer = {"Authorization": "Bearer " + signed(scope="media:view media:manage")}
+    grants = [
+        dict(
+            assetId=asset,
+            libraryId=library,
+            pictureId=picture,
+            version=1,
+            vaultUuid="vault",
+        )
+    ]
+    editable = True
+    checks = []
+
+    def worker(method, url, *, headers, **kwargs):
+        assert method == "GET" and headers in (bearer, viewer)
+        if url.endswith("/v1/access/catalog"):
+            return {"libraries": [{"libraryId": library}], "assets": grants}
+        if url.endswith("/assets"):
+            return {"items": [{"id": asset}], "total": 1, "offset": 0}
+        assert url == oidc.settings.worker + "/v1/workspace"
+        assert kwargs["params"] == {
+            "section": "comfyui",
+            "libraryId": library,
+            "assetId": asset,
+            "attemptRef": "print-7",
+        }
+        assert headers == bearer
+        checks.append(kwargs["params"])
+        return {"sections": [{"id": "comfyui"}]} if editable else None
+
+    monkeypatch.setattr(auth, "remote", worker)
+    scope = {
+        "workspaceLibraryId": library,
+        "attemptRef": "print-7",
+        "set_id": collection,
+    }
+    path = f"/api/v1/corvus/pictures/{picture}/editor"
+
+    def read(path, params):
+        return client.request("GET", path, headers=bearer, params=params)
+
+    assert client.get(path, headers=viewer, params=scope).json() == {
+        "available": False,
+        "assetId": asset,
+        "libraryId": library,
+    }
+    assert read(path, scope).json() == {
+        "available": True,
+        "assetId": asset,
+        "libraryId": library,
+    }
+    editable = False
+    assert read(path, scope).json()["available"] is False
+    assert read(path, {**scope, "readonly": "1"}).json()["available"] is False
+    assert read(path, {**scope, "set_id": collection + 100}).status_code == 404
+    for entry in ("/workflows", "/models"):
+        assert read(entry, {**scope, "assetId": asset}).status_code == 200
+        assert read(entry, {**scope, "set_id": collection + 100}).status_code == 404
+        assert read(entry, {**scope, "readonly": "1"}).status_code == 403
+    sdk = {**scope, "embed": "1", "parentOrigin": oidc.settings.workspace_origin}
+    assert read("/workflows", sdk).status_code == 403
+    assert (
+        'name="pixlstash-workspace-frame"' not in read(f"/set/{collection}", sdk).text
+    )
+    frame = {
+        **sdk,
+        "returnTo": oidc.settings.workspace_origin
+        + "/workspace/pixlstash?libraryId="
+        + library,
+    }
+    for route in ("/workflows", "/models", f"/set/{collection}"):
+        doc = read(route, frame)
+        assert (
+            doc.status_code == 200
+            and 'name="pixlstash-workspace-frame" content="1"' in doc.text
+        )
+    assert (
+        read(
+            "/models",
+            {**sdk, "returnTo": "https://unlisted.example/workspace/pixlstash"},
+        ).status_code
+        == 400
+    )
+    grants.clear()
+    assert read(path, scope).status_code == 404
+    assert read("/workflows", {**scope, "assetId": asset}).status_code == 404
+    assert len(checks) == 2
+
+
 def test_restored_collection_requires_current_owner_and_workspace_library(
     device, monkeypatch, tmp_path
 ):
@@ -532,6 +644,9 @@ def test_catalog_rechecks_session_when_worker_answers(
             )
         },
         {"return_to": "/set/2"},
+        {"return_to": "/workflows?set_id=2&workflow=worker%3A" + "a" * 64},
+        {"return_to": "/models?set_id=2&model=1"},
+        {"return_to": "/workflows?set_id=2&workflow=manual%3Aabc%40" + "a" * 64},
         {"return_to": "/set/2?workspaceLibraryId=01234567-89ab-cdef-0123-456789abcdef"},
         {
             "returnTo": "https://host.example/workspace/pixlstash?libraryId=01234567-89ab-cdef-0123-456789abcdef&attemptRef=mill-17"

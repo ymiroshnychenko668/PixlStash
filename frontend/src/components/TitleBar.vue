@@ -10,7 +10,7 @@
 // region and draws min/maximize/close on non-mac platforms (macOS keeps its
 // native traffic lights). All desktop calls go through
 // `window.pixlstashDesktop?.…`, so they no-op in a browser.
-import { isDeviceCatalog } from "../corvus/profile";
+import { catalogSetId, catalogWorkspaces, catalogWorkspaceUrl, isDeviceCatalog } from "../corvus/profile";
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useVersionCheck } from "../composables/useVersionCheck";
@@ -100,10 +100,16 @@ watch(
 // in a new tab; a remembered Media route carries its own.
 const workspaces = computed(() => {
   const token = route.query.token;
-  const at = (path) => (token ? { path, query: { token } } : path);
+  const at = (path) => {
+    if (catalogWorkspaces) {
+      const target = new URL(catalogWorkspaceUrl(path));
+      return target.pathname + target.search;
+    }
+    return token ? { path, query: { token } } : path;
+  };
   const current = currentWorkspace.value;
   return [
-    { id: "media", label: "Media", to: leftAt.value.media ?? at("/") },
+    { id: "media", label: "Media", to: leftAt.value.media ?? at(catalogSetId ? "/set/" + catalogSetId : "/") },
     {
       id: "workflows",
       label: "Workflows",
@@ -111,7 +117,7 @@ const workspaces = computed(() => {
       // Every /workflows route is owner-only. Shown and inert rather than
       // hidden, as the sidebar row was: the demo site is a READ session, and
       // hiding a workspace there advertises a smaller product (#1014).
-      locked: isReadOnly.value
+      locked: isReadOnly.value && !catalogWorkspaces
         ? "The workflow library is only available in your own library"
         : "",
     },
@@ -119,14 +125,14 @@ const workspaces = computed(() => {
       id: "models",
       label: "Models",
       to: leftAt.value.models ?? at("/models"),
-      locked: isReadOnly.value
+      locked: isReadOnly.value && !catalogWorkspaces
         ? "The model shelf is only available in your own library"
         : "",
       // Models arrived from the Downloads folder while the shelf was not
       // open. The sidebar clears it when the shelf opens.
       news: modelShelfStore.unseenArrivals && !isReadOnly.value,
     },
-  ].filter((workspace) => !isDeviceCatalog || workspace.id === "media").map((workspace) => ({ ...workspace, current: workspace.id === current }));
+  ].filter((workspace) => !isDeviceCatalog || catalogWorkspaces || workspace.id === "media").map((workspace) => ({ ...workspace, current: workspace.id === current }));
 });
 
 /** The current segment stays put: it names where you are, it is not a reset. */

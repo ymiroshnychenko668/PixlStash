@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useSelectionStore } from "../stores/useSelectionStore";
 import { sessionContext } from "../utils/apiClient";
-import { addCatalogScope, catalogSetId, workspaceLibraryId } from "./profile";
+import { addCatalogScope, catalogSetId, workspaceFrame, workspaceLibraryId } from "./profile";
 import PinterestBoards from "./PinterestBoards.vue";
 
 const route = useRoute();
@@ -11,7 +11,8 @@ const selection = useSelectionStore();
 const params = new URLSearchParams(location.search);
 const parentOrigin = document.querySelector('meta[name="pixlstash-parent-origin"]')?.content;
 const embedded = window.parent !== window;
-const picker = embedded && params.get("embed") === "1" && Boolean(parentOrigin);
+const fullWorkspace = workspaceFrame(sessionContext.value?.workspaceOrigin);
+const picker = embedded && !fullWorkspace && params.get("embed") === "1" && Boolean(parentOrigin);
 const readonly = params.get("readonly") === "1";
 const id = computed(() => route.query.overlay || (selection.selectedImageIds.length === 1 ? selection.selectedImageIds[0] : null));
 const boardsOpen = ref(false);
@@ -89,11 +90,11 @@ onBeforeUnmount(() => controller.abort());
 </script>
 
 <template>
-  <div class="catalog-actions" v-if="picker || !readonly || error" aria-label="Catalog actions">
+  <div class="catalog-actions" v-if="picker || !embedded || pinterest || error" aria-label="Catalog actions">
     <v-btn v-if="picker" size="small" variant="text" :disabled="!id || busy" @click="selectPicture">Select photo</v-btn>
     <v-btn v-if="picker" size="small" variant="text" @click="closePicker">Close picker</v-btn>
     <v-btn v-if="pinterest" size="small" variant="text" @click="boardsOpen = true">Мои доски Pinterest</v-btn>
-    <v-btn v-if="!readonly" size="small" variant="text" @click="logout">Sign out</v-btn>
+    <v-btn v-if="!embedded" size="small" variant="text" @click="logout">Sign out</v-btn>
     <span v-if="error" role="alert">{{ error }}</span>
     <v-dialog v-model="boardsOpen" max-width="540">
       <v-card>

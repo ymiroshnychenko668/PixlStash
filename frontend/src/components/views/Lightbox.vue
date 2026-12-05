@@ -701,7 +701,7 @@
             @dblclick.stop
           >
             <Tooltip
-              text="Edit this picture: mark an area, describe the change, run it"
+              :text="isDeviceCatalog ? 'Edit this picture in ComfyUI' : 'Edit this picture: mark an area, describe the change, run it'"
               shortcut="E"
               activator="parent"
             />
@@ -942,7 +942,7 @@
           :comfyui-progress-percent="comfyuiProgressPercent"
           :paint="paint"
           :apply-to-ids="applyToIds"
-          :comfyui-configured="comfyuiConfigured"
+          :comfyui-configured="!isDeviceCatalog && comfyuiConfigured"
           @show-picture="showEditResult"
           @running="(on) => (editRunning = on)"
           @more-options="(payload) => emit('edit-more-options', payload)"
@@ -952,7 +952,14 @@
                immediately, with Undo on the receipt; greyed with the reason
                when the file cannot carry a turn every viewer agrees on. -->
           <template #quick-changes>
-            <div class="lightbox-quick">
+            <div v-if="isDeviceCatalog" class="lightbox-quick">
+              <div class="section-label section-label--on-dark">Workflow</div>
+              <AppButton size="sm" variant="primary" on-dark icon-left="play" :disabled="editor.opening.value" @click="editor.launch">
+                Open in ComfyUI
+              </AppButton>
+              <p v-if="editor.error.value" class="edit-note" role="alert">{{ editor.error.value }}</p>
+            </div>
+            <div v-else class="lightbox-quick">
               <div class="section-label section-label--on-dark">
                 Quick changes
               </div>
@@ -1141,6 +1148,7 @@
 </template>
 
 <script setup>
+import { useCatalogEditor } from "../../corvus/useCatalogEditor";
 import { isDeviceCatalog } from "../../corvus/profile";
 import { withRef } from "../../utils/withRef.js";
 import {
@@ -1384,6 +1392,7 @@ const {
 } = toRefs(props);
 
 const image = ref(null);
+const editor = useCatalogEditor(computed(() => open.value ? image.value?.id : null));
 const searchStore = useSearchStore();
 // Text in the picture (#1197). The sidebar's Text tab and the word boxes over
 // the picture share its tab and selection.
@@ -1482,7 +1491,7 @@ const recipeTabShown = ref(false);
 //
 // The PANEL hangs off `editTabAvailable` alone, so stepping over a video hides
 // the tab without unmounting the typed instruction or a run in flight.
-const editTabAvailable = computed(() => !isReadOnly.value);
+const editTabAvailable = computed(() => isDeviceCatalog ? editor.available.value : !isReadOnly.value);
 const editTabShown = computed(
   () =>
     editTabAvailable.value &&

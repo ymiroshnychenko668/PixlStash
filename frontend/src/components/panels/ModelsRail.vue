@@ -224,6 +224,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 /**
  * The Models screen's right rail (#2168): an inspector of the shelf's
  * selection. With nothing picked it shows the view's figures; with one set or
@@ -280,7 +281,7 @@ const route = useRoute();
 
 // The sets say where each model already is, and the rail's figures and the
 // sets it describes need every model, so it reads them while it is mounted.
-store.loadWorkflowSets();
+if (!isDeviceCatalog) store.loadWorkflowSets();
 store.setRailMounted(true);
 onBeforeUnmount(() => store.setRailMounted(false));
 

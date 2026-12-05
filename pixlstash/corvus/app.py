@@ -19,14 +19,18 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
+from pixlstash.corvus.editor import editor_sources
 from pixlstash.corvus.gallery import make_gallery_router, read_asset, read_set
 from pixlstash.corvus.identity import (
     LIBRARY_UUID,
+    WORKSPACE_PAGES,
     IdentityProvider,
     Settings,
     local_gallery_return,
+    workspace_return,
 )
 from pixlstash.corvus.native import make_native_router
+from pixlstash.corvus.native_workspace import make_native_workspace_router
 from pixlstash.corvus.pinterest import create_pinterest_router
 from pixlstash.corvus.publication import create_publication_router
 from pixlstash.corvus.updates import register_updates
@@ -100,10 +104,76 @@ def create_app(vault, identity, state_dir, frontend=None):
             media_type="application/javascript",
         )
 
+    def editor_workflow(request, access, set_id, *, asset_id=None):
+        if request.query_params.get("readonly") == "1":
+            return None
+        for source in editor_sources(
+            vault,
+            access,
+            set_id,
+            asset_id=asset_id or request.query_params.get("assetId"),
+        ):
+            section = identity.editor_section(
+                request, access, source["libraryId"], source["assetId"]
+            )
+            if section is None:
+                continue
+            workflow = section.get("editorWorkflow")
+            if workflow is None:
+                continue
+            if (
+                not isinstance(workflow, dict)
+                or not isinstance(workflow.get("name"), str)
+                or not isinstance(workflow.get("graph"), dict)
+                or not workflow["graph"]
+            ):
+                raise HTTPException(503, "Invalid editor workflow")
+            return {**source, "name": workflow["name"], "graph": workflow["graph"]}
+        return None
+
+    app.include_router(
+        make_native_workspace_router(
+            vault, identity.authorize, state_dir / "hub.db", editor_workflow
+        ),
+        prefix="/api/v1/native",
+    )
+
+    @app.get("/api/v1/corvus/pictures/{picture_id:int}/editor")
+    def editor_for_picture(
+        request: Request, picture_id: int, set_id: int | None = None
+    ):
+        access = identity.authorize(request)
+        sources = editor_sources(vault, access, set_id, picture_id=picture_id)
+        if not sources:
+            raise HTTPException(404, "Picture not found")
+        source = sources[0]
+        available = (
+            request.query_params.get("readonly") != "1"
+            and identity.editor_section(
+                request, access, source["libraryId"], source["assetId"]
+            )
+            is not None
+        )
+        return {
+            "assetId": source["assetId"],
+            "libraryId": source["libraryId"],
+            "available": available,
+        }
+
+    @app.get("/models")
+    @app.get("/workflows")
     @app.get("/")
     @app.get("/set/{set_id:int}")
     def gallery(request: Request, set_id: int | None = None):
         query = request.query_params
+        if request.url.path in WORKSPACE_PAGES:
+            if query.get("readonly") == "1":
+                raise HTTPException(403, "This picker is read-only")
+            if "set_id" in query and (
+                len(query.getlist("set_id")) != 1
+                or not re.fullmatch(r"[1-9][0-9]{0,18}", query["set_id"])
+            ):
+                raise HTTPException(404, "Collection not found")
         parent = settings.workspace_origin
         if "parentOrigin" in query:
             if (
@@ -113,6 +183,22 @@ def create_app(vault, identity, state_dir, frontend=None):
             ):
                 raise HTTPException(400, "Invalid embedding origin")
             parent = query["parentOrigin"]
+        workspace_frame = False
+        if "returnTo" in query:
+            if len(query.getlist("returnTo")) != 1:
+                raise HTTPException(400, "Ambiguous workspace return")
+            workspace_return(query["returnTo"], settings.workspace_origin)
+            workspace_frame = (
+                parent == settings.workspace_origin
+                and query.getlist("embed") == ["1"]
+                and query.getlist("parentOrigin") == [settings.workspace_origin]
+            )
+        if (
+            request.url.path in WORKSPACE_PAGES
+            and query.get("embed") == "1"
+            and not workspace_frame
+        ):
+            raise HTTPException(403, "This frame is a media picker")
         try:
             access = identity.authorize(request)
         except HTTPException as error:
@@ -134,6 +220,9 @@ def create_app(vault, identity, state_dir, frontend=None):
                     "parentOrigin",
                     "returnTo",
                     "overlay",
+                    "workflow",
+                    "model",
+                    "set_id",
                     "filters",
                 }
                 params = [(k, v) for k, v in query.multi_items() if k in fields]
@@ -146,6 +235,8 @@ def create_app(vault, identity, state_dir, frontend=None):
                 )
             raise
         profile = '<meta name="pixlstash-profile" content="corvus">'
+        if workspace_frame:
+            profile += '<meta name="pixlstash-workspace-frame" content="1">'
         if query.get("embed") == "1" and parent:
             profile += (
                 '<meta name="pixlstash-parent-origin" content="'

@@ -140,6 +140,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 /**
  * The Workflows screen's Filters menu: the picture grid's cascade
  * (`FilterMenu.vue`) with the Workflows screen's rows. A root list of filter
@@ -191,7 +192,10 @@ const KINDS = {
 
 // What a workflow is, how you judged it, and the flags that change which
 // cards exist at all — last, where the grid puts Problems.
-const SECTIONS = [
+const SECTIONS = isDeviceCatalog ? [
+  { label: "Workflow", kinds: ["type", "checkpoint", "source", "origin"] },
+  { label: "Show", kinds: ["hideOneOffs"] },
+] : [
   { label: "Workflow", kinds: ["type", "checkpoint", "source", "origin"] },
   { label: "Quality", kinds: ["minRating"] },
   { label: "Show", kinds: ["hideOneOffs", "showHidden", "ghosts"] },

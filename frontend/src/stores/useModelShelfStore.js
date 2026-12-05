@@ -1,3 +1,4 @@
+import { isDeviceCatalog } from "../corvus/profile";
 import {
   computed,
   onScopeDispose,
@@ -1203,6 +1204,7 @@ export const useModelShelfStore = defineStore("modelShelf", () => {
   const railMounted = ref(false);
   /** Grouping and sort. A view preference, not part of the `Show` selection. */
   const view = reactive(storedView());
+  if (isDeviceCatalog) view.groupBy = view.listGroupBy;
   /** The owner's favourites (#1578); read on the shelf's mount, see ModelShelf. */
   const favouritesStore = useFavouritesStore();
   /** A model row's favourite, by its hash. A run is its cover's, as drawn. */

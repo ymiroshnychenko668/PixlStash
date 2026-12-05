@@ -23,6 +23,7 @@ COOKIE = "__Host-pixlstash-session"
 LOGIN_COOKIE = "__Host-pixlstash-login"
 ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
 LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
+WORKSPACE_PAGES = {"/workflows", "/models"}
 LIBRARY_UUID = r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
 
 
@@ -159,11 +160,11 @@ def workspace_return(target, origin):
 def local_gallery_return(target, settings):
     """Keep only local, typed gallery deep links across the OIDC round trip."""
     path, _, query = target.partition("?")
-    if not re.fullmatch(r"/(?:set/[1-9][0-9]*)?", path):
+    if path not in WORKSPACE_PAGES and not re.fullmatch(r"/(?:set/[1-9][0-9]*)?", path):
         raise HTTPException(400, "Invalid return path")
     try:
         pairs = parse_qsl(
-            query, strict_parsing=True, keep_blank_values=True, max_num_fields=9
+            query, strict_parsing=True, keep_blank_values=True, max_num_fields=12
         )
     except ValueError:
         raise HTTPException(400, "Invalid gallery query") from None
@@ -185,6 +186,18 @@ def local_gallery_return(target, settings):
             valid = valid_filters(value)
         elif key == "parentOrigin":
             valid = values.get("embed") == "1" and value in settings.parents
+        elif key == "set_id":
+            valid = (
+                path in WORKSPACE_PAGES
+                and re.fullmatch(r"[1-9][0-9]{0,18}", value)
+                and int(value) < 2**63
+            )
+        elif key == "workflow":
+            valid = path == "/workflows" and re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9:_-]{0,127}(?:@[0-9a-f]{64})?", value
+            )
+        elif key == "model":
+            valid = path == "/models" and re.fullmatch(r"[1-9][0-9]{0,18}", value)
         elif key == "overlay":
             valid = re.fullmatch(r"[1-9][0-9]{0,18}", value)
         elif key == "returnTo":
@@ -214,6 +227,7 @@ class Identity:
     sid: str
     token: str = field(repr=False)
     expires: int
+    can_manage: bool
 
 
 @dataclass(frozen=True)
@@ -245,11 +259,13 @@ class Decision(BaseModel):
     assets: list[Asset]
 
 
-def remote(method, url, *, scoped_resource=False, **kwargs):
+def remote(method, url, *, scoped_resource=False, optional_section=False, **kwargs):
     try:
         result = requests.request(
             method, url, timeout=(2, 5), allow_redirects=False, **kwargs
         )
+        if optional_section and result.status_code == 403:
+            return None
         if scoped_resource and result.status_code == 400:
             raise HTTPException(400, "Invalid catalog context")
         if scoped_resource and result.status_code in (403, 404):
@@ -326,7 +342,12 @@ class IdentityProvider:
         ):
             raise HTTPException(401)
         return Identity(
-            claims["iss"], claims["sub"], claims["sid"], token, claims["exp"]
+            claims["iss"],
+            claims["sub"],
+            claims["sid"],
+            token,
+            claims["exp"],
+            "media:manage" in claims["scope"].split(),
         )
 
     def prune(self):
@@ -425,6 +446,33 @@ class IdentityProvider:
             offset += len(page.items)
             if offset >= page.total:
                 return ids
+
+    def editor_section(self, request, access, library_id, asset_id):
+        actor = self.user(request)
+        if (actor.iss, actor.sub, actor.sid) != (access.iss, access.sub, access.sid):
+            raise HTTPException(401)
+        if not actor.can_manage:
+            return None
+        params = {"section": "comfyui", "libraryId": library_id, "assetId": asset_id}
+        if attempt := request.query_params.get("attemptRef"):
+            params["attemptRef"] = attempt
+        registry = remote(
+            "GET",
+            self.settings.worker + "/v1/workspace",
+            headers={"Authorization": f"Bearer {actor.token}"},
+            params=params,
+            scoped_resource=True,
+            optional_section=True,
+        )
+        self.check_session(request, actor)
+        if registry is None:
+            return None
+        sections = registry.get("sections")
+        if not isinstance(sections, list) or not all(
+            isinstance(row, dict) for row in sections
+        ):
+            raise HTTPException(503, "Invalid workspace registry")
+        return next((row for row in sections if row.get("id") == "comfyui"), None)
 
     def publisher(self, request: Request):
         supplied = request.headers.get("Authorization", "").encode()

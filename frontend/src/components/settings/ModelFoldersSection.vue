@@ -5,7 +5,7 @@
       <!-- One unit that never wraps inside itself: when it does not fit beside
            the title it drops under it whole, so the pill stays directly above
            the card its dashed link points into. -->
-      <div class="mf-head__actions">
+      <div v-if="!isDeviceCatalog" class="mf-head__actions">
         <!-- Shown only while no output root is set, because there is exactly one
            to set: ai-toolkit writes every run under a single folder. Once it is
            registered its row in the list carries the Forget that undoes it. -->
@@ -131,7 +131,7 @@
     <template v-else>
       <!-- The default folder is pinned out of the list, so nobody has to match a
            setting's label to a row below it. It appears in one place only. -->
-      <section class="mf-default" aria-labelledby="mf-default-label">
+      <section v-if="!isDeviceCatalog" class="mf-default" aria-labelledby="mf-default-label">
         <div class="mf-default__head">
           <span id="mf-default-label" class="section-label"
             >Default folder</span
@@ -205,7 +205,7 @@
       <!-- Where a model downloaded for a workflow goes: the default folder
            until the owner picks another. Pinned like the default, so it too
            appears in one place only. -->
-      <section class="mf-default" aria-labelledby="mf-download-label">
+      <section v-if="!isDeviceCatalog" class="mf-default" aria-labelledby="mf-download-label">
         <div class="mf-default__head">
           <span id="mf-download-label" class="section-label"
             >Download folder</span
@@ -290,7 +290,8 @@
             :aria-busy="isScanning(folder) ? 'true' : undefined"
           >
             <span class="mf-row__label">
-              <FolderPath :path="folder.path" />
+              <span v-if="isDeviceCatalog">{{ folder.display_name }}</span>
+              <FolderPath v-else :path="folder.path" />
               <!-- Whose folder it is, resolved by the server: the HuggingFace
                    cache is only PixlStash's while it holds nothing else, and a
                    StabilityMatrix folder is often reached through a symlink. -->
@@ -303,7 +304,7 @@
                  packs say that too, so the server is asked. A row with neither
                  keeps the slot, so the column holds. -->
             <AppButton
-              v-if="folder.relocatable"
+              v-if="!isDeviceCatalog && folder.relocatable"
               icon-only
               variant="ghost"
               icon-left="folder-move-outline"
@@ -316,7 +317,7 @@
               @click="onRelocate(folder)"
             />
             <AppButton
-              v-else
+              v-else-if="!isDeviceCatalog"
               :class="{ 'mf-hidden': !canForget(folder) }"
               icon-only
               variant="ghost"
@@ -333,12 +334,13 @@
         </ul>
       </div>
 
-      <p v-if="store.loaded && !hasOwnFolders" class="mf-note">
+      <p v-if="isDeviceCatalog && store.loaded && !listed.length" class="mf-note">No model folders are visible in this collection.</p>
+      <p v-if="!isDeviceCatalog && store.loaded && !hasOwnFolders" class="mf-note">
         No folders of your own yet. Add the folder where you keep your LoRAs and
         checkpoints and they will appear on the shelf.
       </p>
 
-      <div class="mf-foot">
+      <div v-if="!isDeviceCatalog" class="mf-foot">
         <span>{{ footSummary }}</span>
         <!-- No Rescan: the server scans a folder whenever a model in it
              changes, so this only says that it is doing so. -->
@@ -349,7 +351,7 @@
     <!-- One visible note, not one per button: it is the `aria-describedby`
          target of every control the tier blocks, so the reason a keyboard user
          lands on is rendered rather than living in a tooltip. -->
-    <p v-if="!canManage" :id="REMOTE_NOTE_ID" class="mf-note">
+    <p v-if="!isDeviceCatalog && !canManage" :id="REMOTE_NOTE_ID" class="mf-note">
       Adding, moving, and forgetting model folders is only available
       on the machine running PixlStash, or over your local network or Tailscale.
       To allow it from anywhere, set <code>allow_remote_host_ops</code> in
@@ -371,6 +373,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 import { computed, ref, watch } from "vue";
 import { VIcon, VMenu } from "vuetify/components";
 
@@ -431,7 +434,7 @@ const replacing = ref(null);
 
 /** Every folder but the ones the header and the pinned cards already show. */
 const listed = computed(() =>
-  store.folders.filter(
+  isDeviceCatalog ? store.folders : store.folders.filter(
     (folder) =>
       folder.kind !== DOWNLOADS_KIND &&
       !folder.is_default &&

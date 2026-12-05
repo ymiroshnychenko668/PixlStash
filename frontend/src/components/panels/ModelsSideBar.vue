@@ -62,7 +62,7 @@
         </button>
 
         <!-- Training (#2169): its place, and the door to a new run in words. -->
-        <div class="sidebar-section-header">
+        <div v-if="!isDeviceCatalog" class="sidebar-section-header">
           <h3 class="sidebar-section-title msb-head-title">Training</h3>
         </div>
         <button
@@ -70,7 +70,7 @@
           class="sidebar-list-item"
           :class="{ active: onRuns, 'msb-row--two': runsStatus }"
           :aria-current="onRuns ? 'page' : undefined"
-          data-place="runs"
+          v-if="!isDeviceCatalog" data-place="runs"
           @click="openRuns"
         >
           <span class="sidebar-list-icon" aria-hidden="true"
@@ -107,7 +107,7 @@
           type="button"
           class="sidebar-list-item"
           aria-haspopup="dialog"
-          data-testid="models-sidebar-new-run"
+          v-if="!isDeviceCatalog" data-testid="models-sidebar-new-run"
           @click="training.openToPick()"
         >
           <span class="sidebar-list-icon" aria-hidden="true"
@@ -119,7 +119,7 @@
         </button>
       </div>
 
-      <div class="msb-scroll msb-folders sidebar-nav-list">
+      <div v-if="!isDeviceCatalog" class="msb-scroll msb-folders sidebar-nav-list">
         <!-- The Folders heading's + makes a folder in the open one (#2206). -->
         <div class="sidebar-section-header">
           <h3 class="sidebar-section-title msb-head-title">Folders</h3>
@@ -161,7 +161,7 @@
     </nav>
 
     <!-- The one amber action on this screen. -->
-    <div class="sidebar-footer-band">
+    <div v-if="!isDeviceCatalog" class="sidebar-footer-band">
       <v-menu v-model="addMenuOpen" location="top start" :offset="4">
         <template #activator="{ props: menuProps }">
           <AppButton
@@ -222,6 +222,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { VIcon, VMenu } from "vuetify/components";
@@ -271,6 +272,7 @@ onMounted(() => {
   // their drives and a fresh read of each listing it shows. Re-read in place,
   // not dropped: the open rows draw whole from the last visit's listings
   // rather than opening one level at a time.
+  if (isDeviceCatalog) return;
   store.loadWorkflowSets();
   foldersStore.reloadDirs();
   foldersStore.refresh({ quiet: true });
@@ -286,7 +288,7 @@ const onRuns = computed(() => route.name === "models-runs");
 // folder does not wait for the next visit.
 watch(
   () => store.rows,
-  () => foldersStore.reloadDirs(),
+  () => !isDeviceCatalog && foldersStore.reloadDirs(),
 );
 
 // The leases, not the runs store: the tasks poll runs on every screen, and the
@@ -492,7 +494,7 @@ const PLACES = [
 const count = (n) => (n == null ? "" : n.toLocaleString());
 
 const placeRows = computed(() =>
-  PLACES.map((place) => {
+  PLACES.filter(place => !isDeviceCatalog || ["all","recent"].includes(place.id)).map((place) => {
     const n = store.placeCounts[place.id];
     const waiting = place.id === "loose" && !store.setsKnown;
     return {

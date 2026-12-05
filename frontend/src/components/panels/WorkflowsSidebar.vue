@@ -1,4 +1,5 @@
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 /**
  * The Workflows workspace's own left rail (#2165): the ComfyUI connection in
  * the header slot (#2166), the three places the grid can be narrowed to, the
@@ -41,7 +42,7 @@ const { width, narrow } = useSidebarWidth();
 // is needed here, not only on the Templates place: the "N new" pill compares
 // the list with what was seen, which cannot be known without reading it.
 onMounted(() => {
-  tpl.fetchTemplates();
+  if (!isDeviceCatalog) tpl.fetchTemplates();
 });
 
 // A new address is another ComfyUI: its list, not the one read before. Not
@@ -69,7 +70,7 @@ const placeRows = computed(() => {
     favourites: store.favouriteCount,
     recent: store.recentCount,
   };
-  return PLACES.map((place) => ({
+  return PLACES.filter(place => !isDeviceCatalog || place.id !== "favourites").map((place) => ({
     ...place,
     count: counts[place.id],
     // All workflows is the absence of a filter, so a lit facet puts it out.
@@ -245,11 +246,11 @@ function pickFacet(key, id, event) {
         }}</span>
       </button>
 
-      <div class="sidebar-section-header" role="presentation">
+      <div v-if="!isDeviceCatalog" class="sidebar-section-header" role="presentation">
         <span class="sidebar-section-title">From ComfyUI</span>
       </div>
       <button
-        type="button"
+        v-if="!isDeviceCatalog" type="button"
         class="sidebar-list-item"
         :class="{ active: tpl.shown }"
         :aria-current="tpl.shown ? 'page' : undefined"
@@ -321,7 +322,7 @@ function pickFacet(key, id, event) {
       </button>
     </nav>
 
-    <div class="sidebar-footer-band">
+    <div v-if="!isDeviceCatalog" class="sidebar-footer-band">
       <AppButton
         class="wfs-add"
         variant="primary"

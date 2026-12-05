@@ -10,15 +10,13 @@
 // grid's own verb menu (#1455), and the LoRA chain editor's `getLoraChain` /
 // `saveLoraChain` after them (#1478). Since #1623 every route is addressed by
 // a workflow `id` (opaque: `auto:<core and families digest>` or `manual:<uuid hex>`), never by a
-// card key. `GET /workflows/{id}/pictures` is served and has no caller in the
-// app - the picture grid reaches a workflow's pictures through
-// `GET /pictures?workflow=`, which filters like every other facet - so there
-// is deliberately no function for it here.
-//
-// Every route here is owner-only: the counts are read across the whole vault,
-// so a scoped session gets 403 rather than a narrowed answer.
+// card key. In the device catalog profile, the adapter serves the subset of
+// reads available for the current library, collection and attempt.
 
 import { apiClient, appendShareToken, API_BASE_URL } from "../utils/apiClient";
+import {
+  describeEditor, describedWorkflow, inEditorFrame, readEditorPicture, sourceFrameId,
+} from "../corvus/workspaceEditor";
 import { unwrap } from "../utils/unwrap";
 
 /** `/workflows/{id}` and *tail*, the id encoded. */
@@ -72,11 +70,27 @@ export async function listWorkflowCards({
   if (includeOneOffs) params.set("include_one_offs", "true");
   const query = params.size ? `?${params}` : "";
   const body = await unwrap(apiClient.get(`/workflows${query}`));
+  let cards = Array.isArray(body?.cards) ? body.cards : [];
+  if (inEditorFrame()) {
+    cards = cards.filter(card => card.id !== sourceFrameId);
+    // The BFF ranks one scoped input per library. Only the workspace knows
+    // which of those inputs the current operator may edit.
+    const sources = body.editorSources || [];
+    const descriptions = await Promise.all(sources.map(source => describeEditor(source)));
+    const index = descriptions.findIndex(Boolean);
+    if (index !== -1) cards = [...cards, describedWorkflow(sources[index], descriptions[index]).card];
+  }
   return {
-    cards: Array.isArray(body?.cards) ? body.cards : [],
+    cards,
     one_offs: body?.one_offs ?? 0,
     hidden: body?.hidden ?? 0,
   };
+}
+
+/** Latest accessible publication IDs for the workflow inspector. */
+export async function getWorkflowPictures(workflowId, limit) {
+  if (workflowId === sourceFrameId && inEditorFrame()) return [];
+  return unwrap(apiClient.get(wf(workflowId, "/pictures"), { params: {limit} }));
 }
 
 /**
@@ -87,8 +101,17 @@ export async function listWorkflowCards({
  * @param {string} workflowId
  * @returns {Promise<{card: Object, notes: ?string, hidden: boolean, variants: Array<Object>, pins: ?Array<Object>}>}
  */
-export async function getWorkflowCard(workflowId) {
-  return unwrap(apiClient.get(wf(workflowId)));
+export async function getWorkflowCard(workflowId, { assetId, source, signal } = {}) {
+  if (workflowId === sourceFrameId && inEditorFrame()) {
+    if (!source) throw Error("No scoped picture selected.");
+    const item = await readEditorPicture(source.pictureId, signal);
+    if (item?.libraryId !== source.libraryId || item?.assetId !== source.assetId) throw Error("Picture is unavailable.");
+    const description = await describeEditor(item, signal);
+    if (!description) throw Error("The editor is unavailable.");
+    return describedWorkflow(source, description);
+  }
+  const url = wf(workflowId);
+  return unwrap(assetId ? apiClient.get(url, { params: { assetId } }) : apiClient.get(url));
 }
 
 /**

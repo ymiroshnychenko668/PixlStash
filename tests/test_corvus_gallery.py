@@ -1,9 +1,27 @@
+import base64
+import hashlib
+import json
+from io import BytesIO
+from contextlib import contextmanager
 from types import SimpleNamespace
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from PIL import Image, PngImagePlugin
+import pytest
+
+from pixlstash.corvus.gallery import make_gallery_router
+from pixlstash.corvus.native_workspace import make_native_workspace_router
+from pixlstash.corvus.publication import create_publication_router
+from pixlstash.database import VaultDatabase
+from pixlstash.hub.db import HubDatabase
+from pixlstash.hub.workflow_versions import insert_version
+from pixlstash.services.workflow_hash import structural_hash
+from pixlstash.corvus.workflow_prompt import portable_prompt
 
 from tests.test_corvus_publication import (
     catalog,
+    headers,
     member,
     provision,
     result,
@@ -424,3 +442,578 @@ def test_native_personal_edits_survive_republication_and_restart(tmp_path):
             ).status_code
             == 404
         )
+
+
+@contextmanager
+def native_inventory(tmp_path, scope, worker_workflow):
+    vault = SimpleNamespace(
+        db=VaultDatabase(str(tmp_path / "vault.db")),
+        library_uuid="vault",
+        image_root=tmp_path,
+    )
+    try:
+        with HubDatabase(str(tmp_path / "hub.db")) as hub:
+            app = FastAPI()
+            app.include_router(
+                create_publication_router(vault, lambda: None), prefix="/api/v1"
+            )
+            app.include_router(
+                make_gallery_router(vault, lambda: scope), prefix="/api/v1"
+            )
+            app.include_router(
+                make_native_workspace_router(
+                    vault, lambda: scope, hub.path, worker_workflow
+                ),
+                prefix="/api/v1/native",
+            )
+            with TestClient(app, base_url="http://localhost/api/v1/") as c:
+                yield c, hub, vault
+    finally:
+        vault.db.close()
+
+
+def seed_native_inventory(hub, vault, red, other, visible, hidden):
+    imported = "manual:" + "1" * 32
+    foreign = "manual:" + "2" * 32
+    recipe = "a" * 64
+    checkpoint, lora, secret = [k * 64 for k in "cde"]
+    with hub.transaction() as conn:
+        conn.executemany(
+            "INSERT INTO workflow_document(workflow_id,document,origin,created_at) VALUES (?,'private prompt','import','2026')",
+            [(imported,), (foreign,)],
+        )
+        conn.execute(
+            "INSERT INTO workflow_topology VALUES (?,'v1',2,'2026')",
+            (recipe,),
+        )
+        conn.execute(
+            "INSERT INTO workflow_recipe VALUES (?,?,'v1',2,'2026')",
+            (recipe, recipe),
+        )
+        conn.execute(
+            "INSERT INTO workflow_recipe_asset VALUES (?,'checkpoint_sha256',?)",
+            (recipe, checkpoint),
+        )
+        for i, digest, kind, filename in (
+            (10, checkpoint, "checkpoint", "folder/check.safetensors"),
+            (11, lora, "adapter", r"C:\operator\lens.safetensors"),
+            (12, secret, "adapter", "secret.safetensors"),
+        ):
+            conn.execute(
+                """INSERT INTO model(id,sha256,file_kind,filename,file_size,display_name,provenance,kind) VALUES(?,?,?,?,?,'private name','scanned','lora')""",
+                (i, digest, kind, filename, 42),
+            )
+        conn.execute(
+            "INSERT INTO model_folder(id,kind,path,host_path,owner,movable) VALUES(19,'user','/private/owner','/dev/private','secret owner','no')"
+        )
+        conn.executemany(
+            "INSERT INTO model_file(model_id,model_folder_id,relpath,state) VALUES (?,19,'private-path-' || ?,'present')",
+            [(i, i) for i in (10, 11, 12)],
+        )
+
+    def seed(session):
+        conn = session.connection()
+        conn.exec_driver_sql(
+            "UPDATE picture SET run_workflow_id=?, workflow_structural_hash=? WHERE id=?",
+            (imported, recipe, visible),
+        )
+        conn.exec_driver_sql(
+            "UPDATE picture SET run_workflow_id=? WHERE id=?",
+            (foreign, hidden),
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO adapter_attachment(adapter_sha256,entity_type,entity_id) VALUES (?,'set',?)",
+            [(lora, red), (secret, other)],
+        )
+        session.commit()
+
+    vault.db.run_task(seed)
+    return imported, foreign
+
+
+def test_native_workflows_models_and_folders_use_only_current_picture_grants(tmp_path):
+    scope = SimpleNamespace(
+        iss="issuer", sub="alice", sid="s", assets=[], library_ids=["red"]
+    )
+    source = {}
+
+    def worker_workflow(request, access, set_id, *, asset_id=None):
+        return source.get(access.sub)
+
+    with native_inventory(tmp_path, scope, worker_workflow) as (c, hub, vault):
+        red, other = provision(c, "red"), provision(c, "private")
+        visible = publish(c, "red", "frame", red)
+        hidden = publish(c, "private", "other", other)
+        scope.assets = [
+            ("frame", "red", visible, 1),
+            ("other", "private", hidden, 1),
+        ]
+        assert c.get("native/workflows").json() == {
+            "editorSources": [
+                {"assetId": "frame", "libraryId": "red", "pictureId": visible}
+            ],
+            "cards": [],
+            "hidden": 0,
+            "one_offs": 0,
+        }
+        assert c.get("native/checkpoints").json()["checkpoints"] == []
+        assert c.get("native/adapters").json()["adapters"] == []
+        assert c.get("native/model-folders").json()["folders"] == []
+        assert "SDXL 1.0" in c.get("native/models/base-models").json()["base_models"]
+
+        own_set = c.post(
+            "corvus/collections", json={"libraryId": "red", "name": "My shelf"}
+        ).json()["id"]
+        assert (
+            c.put(f"corvus/collections/{own_set}/members/{visible}").status_code == 204
+        )
+        imported, foreign = seed_native_inventory(
+            hub, vault, own_set, other, visible, hidden
+        )
+        source["alice"] = {
+            "name": "Edit source",
+            "graph": {
+                "1": {
+                    "class_type": "PixlStashPictureLoader",
+                    "inputs": {"picture_ids": "1"},
+                },
+                "2": {
+                    "class_type": "PixlStashPictureSaver",
+                    "inputs": {
+                        "images": ["1", 0],
+                        "filename_prefix": "frame",
+                        "save_workflow": False,
+                    },
+                },
+            },
+            "assetId": "frame",
+            "pictureId": visible,
+            "libraryId": "red",
+        }
+        cards = c.get("native/workflows", params={"set_id": red}).json()["cards"]
+        assert len(cards) == 2
+        assert {row["id"] for row in cards if not row.get("editorSource")} == {imported}
+        card = next(row for row in cards if row.get("editorSource"))
+        assert card["editorSource"] == {
+            "workflowId": card["id"],
+            "graphRef": digest(source["alice"]["graph"]),
+            "assetId": "frame",
+            "pictureId": visible,
+            "libraryId": "red",
+        }
+        detail = c.get("native/workflows/" + imported).json()
+        assert detail["card"]["picture_count"] == 1
+        assert [p["picture_id"] for p in detail["card"]["covers"]] == [visible]
+        assert "private prompt" not in json.dumps(detail)
+        assert c.get(f"native/workflows/{imported}/pictures").json() == [visible]
+        assert c.get(f"native/workflows/{foreign}/pictures").status_code == 404
+        assert c.get(f"native/workflows/{card['id']}/pictures").json() == []
+        assert (
+            c.get(
+                "native/adapters", params=[("set_id", red), ("set_id", other)]
+            ).status_code
+            == 404
+        )
+        assert c.get("native/workflows/" + foreign).status_code == 404
+        assert c.get("native/workflows/" + card["id"]).json()["editorNodeTypes"] == [
+            "PixlStashPictureLoader",
+            "PixlStashPictureSaver",
+        ]
+        assert c.get("native/workflows", params={"set_id": other}).status_code == 404
+        models = (
+            c.get("native/checkpoints").json()["checkpoints"]
+            + c.get("native/adapters").json()["adapters"]
+        )
+        assert [m["filename"] for m in models] == [
+            "check.safetensors",
+            "lens.safetensors",
+        ]
+        assert models[0]["pictures_verified"] == 1
+        assert all(
+            word not in json.dumps(models)
+            for word in ("secret", "operator", "private name", "private-path")
+        )
+        folder = c.get("native/model-folders", params={"set_id": own_set}).json()[
+            "folders"
+        ]
+        assert [(r["file_count"], r["present_bytes"]) for r in folder] == [(2, 84)]
+        assert all(
+            word not in json.dumps(folder) for word in ("owner", "private", "secret")
+        )
+        scope.sub = "bob"
+        assert c.get("native/adapters").json() == {"adapters": []}
+        assert (
+            c.get("native/model-folders", params={"set_id": own_set}).status_code == 404
+        )
+        assert c.get("native/workflows/" + card["id"]).status_code == 404
+        scope.assets = []
+        for route, key in (
+            ("workflows", "cards"),
+            ("adapters", "adapters"),
+            ("checkpoints", "checkpoints"),
+            ("model-folders", "folders"),
+        ):
+            assert c.get("native/" + route).json()[key] == []
+
+
+def digest(prompt):
+    return hashlib.sha256(
+        json.dumps(
+            prompt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+    ).hexdigest()
+
+
+def test_selected_graph_replays_exact_published_prompt_or_pinned_revision(tmp_path):
+    scope = SimpleNamespace(
+        iss="issuer", sub="alice", sid="s", assets=[], library_ids=["red"]
+    )
+    default = {
+        "1": {"class_type": "PixlStashPictureLoader", "inputs": {"picture_ids": "1"}},
+        "2": {
+            "class_type": "PixlStashPictureSaver",
+            "inputs": {
+                "images": ["1", 0],
+                "filename_prefix": "frame",
+                "save_workflow": False,
+            },
+        },
+    }
+    inverse = {
+        "8": default["1"],
+        "9": {"class_type": "ImageInvert", "inputs": {"image": ["8", 0]}},
+        "10": {
+            "class_type": "PixlStashPictureSaver",
+            "inputs": {
+                "images": ["9", 0],
+                "filename_prefix": "frame",
+                "save_workflow": True,
+            },
+        },
+    }
+    preview = {
+        "21": default["1"],
+        "26": {"class_type": "PreviewImage", "inputs": {"images": ["21", 0]}},
+    }
+    ids = {}
+
+    def registry(request, access, set_id, *, asset_id=None):
+        asset = asset_id or request.query_params.get("assetId", "derived")
+        if (
+            access.sub == "alice"
+            and asset in ids
+            and request.headers.get("Authorization") == "Bearer operator"
+        ):
+            return {
+                "graph": default,
+                "name": "Edit",
+                "pictureId": ids[asset],
+                "assetId": asset,
+                "libraryId": "red",
+            }
+
+    with native_inventory(tmp_path, scope, registry) as (c, hub, vault):
+        original = provision(c, "red")
+        lineage = [
+            {"source": "MediaWorker", "key": "origin", "values": ["comfyui-derived"]},
+            {"source": "MediaWorker", "key": "sourceAssetId", "values": ["frame"]},
+        ]
+        ids["frame"] = publish(c, "red", "frame", original)
+        ids["other"] = publish(c, "red", "other", original)
+        ids["revision"] = publish(c, "red", "revision", original, attributes=lineage)
+        png = BytesIO()
+        chunks = PngImagePlugin.PngInfo()
+        chunks.add_text(
+            "prompt",
+            json.dumps(
+                {
+                    **inverse,
+                    "9": {**inverse["9"], "_meta": {"title": "private metadata"}},
+                }
+            ),
+        )
+        Image.new("RGB", (22, 12)).save(png, "PNG", pnginfo=chunks)
+        task = c.post(
+            "pictures/import",
+            headers={**headers("red"), "Idempotency-Key": "derived"},
+            files={"file": ("result.png", png.getvalue(), "image/png")},
+        ).json()["task_id"]
+        ids["derived"] = result(c, "red", task)
+        assert member(c, "red", original, ids["derived"]).is_success
+        assert update(c, "derived", "red", 1, attributes=lineage).is_success
+        scope.assets = [(asset, "red", pid, 1) for asset, pid in ids.items()]
+
+        manual = "manual:" + "a" * 32
+        with hub.transaction() as conn:
+            conn.execute(
+                "INSERT INTO workflow_document(workflow_id,document,origin,created_at) VALUES (?,?,'import','2026')",
+                (manual, json.dumps(default)),
+            )
+            insert_version(
+                conn,
+                manual,
+                1,
+                '{"nodes":[],"links":[]}',
+                json.dumps(preview),
+                "import",
+            )
+            insert_version(conn, manual, 2, json.dumps(default), None, "run")
+
+        def pin(session):
+            session.connection().exec_driver_sql(
+                "UPDATE picture SET run_workflow_id=?,run_workflow_version=1 WHERE id=?",
+                (manual, ids["revision"]),
+            )
+            session.commit()
+
+        vault.db.run_task(pin)
+        query = {"workspaceLibraryId": "red", "assetId": "frame", "set_id": original}
+        c.headers["Authorization"] = "Bearer operator"
+        cards = c.get("native/workflows", params=query).json()["cards"]
+        assert len(cards) == 3
+        cards_by_ref = {card["editorSource"]["graphRef"]: card for card in cards}
+        assert cards_by_ref[digest(preview)]["id"] == manual
+        for prompt in [inverse, preview, default]:
+            ref = digest(prompt)
+            card = cards_by_ref[ref]
+            route = f"native/workflows/{card['id']}/editor-graph"
+            read = c.get(route, params={**query, "graphRef": ref})
+            assert read.json() == {
+                "graphRef": ref,
+                "workflowId": card["id"],
+                "assetId": "frame",
+                "libraryId": "red",
+                "graphJson": json.dumps(
+                    prompt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ),
+            }
+            if prompt != default:
+                assert (
+                    c.get(
+                        route, params={**query, "graphRef": digest(default)}
+                    ).status_code
+                    == 404
+                )
+                assert (
+                    c.get(
+                        route, params={**query, "assetId": "other", "graphRef": ref}
+                    ).status_code
+                    == 404
+                )
+            assert (
+                c.get(
+                    route,
+                    params={**query, "workspaceLibraryId": "other", "graphRef": ref},
+                ).status_code
+                == 404
+            )
+            assert (
+                c.get(
+                    route, params={**query, "set_id": 852, "graphRef": ref}
+                ).status_code
+                == 404
+            )
+
+        route = f"native/workflows/{cards_by_ref[digest(inverse)]['id']}/editor-graph"
+        bound = {**query, "graphRef": digest(inverse)}
+        assert (
+            c.get(
+                route, params={k: v for k, v in bound.items() if k != "assetId"}
+            ).status_code
+            == 404
+        )
+        # A list with no selected picture can have a different default source.
+        unbound = c.get(
+            "native/workflows", params={"workspaceLibraryId": "red"}
+        ).json()["cards"]
+        assert {card["editorSource"]["assetId"] for card in unbound} == {
+            "frame",
+            "derived",
+        }
+        c.headers["Authorization"] = "Bearer readonly"
+        viewer = c.get("native/workflows", params=query).json()
+        assert viewer["editorSources"] == [
+            {"assetId": "frame", "libraryId": "red", "pictureId": ids["frame"]}
+        ]
+        assert {card["editorSource"]["graphRef"] for card in viewer["cards"]} == {
+            digest(inverse),
+            digest(preview),
+        }
+        assert "graphJson" not in json.dumps(viewer)
+        assert c.get(route, params=bound).status_code == 404
+        del c.headers["Authorization"]
+        assert c.get(route, params=bound).status_code == 401
+        c.headers["Authorization"] = "Bearer operator"
+        # The same hub card can hold runs from multiple actual revisions.
+        # Distinct node IDs can share the stock structural hash (it ignores IDs).
+        different = {
+            "41": preview["21"],
+            "46": {"class_type": "PreviewImage", "inputs": {"images": ["41", 0]}},
+        }
+        assert structural_hash(different) == structural_hash(preview)
+        ids["revision2"] = publish(c, "red", "revision2", original, attributes=lineage)
+        scope.assets.append(("revision2", "red", ids["revision2"], 1))
+        with hub.transaction() as conn:
+            insert_version(conn, manual, 3, json.dumps(different), None, "run")
+
+        def pin_other(session):
+            session.connection().exec_driver_sql(
+                "UPDATE picture SET run_workflow_id=?,run_workflow_version=3 WHERE id=?",
+                (manual, ids["revision2"]),
+            )
+            session.commit()
+
+        vault.db.run_task(pin_other)
+        multiple = c.get("native/workflows", params=query).json()["cards"]
+        for prompt in (preview, different):
+            ref = digest(prompt)
+            card = next(
+                card for card in multiple if card["editorSource"]["graphRef"] == ref
+            )
+            assert card["id"] == manual + "@" + ref
+            exact = f"native/workflows/{card['id']}/editor-graph"
+            response = c.get(exact, params={**query, "graphRef": ref})
+            assert json.loads(response.json()["graphJson"]) == prompt
+            assert (
+                c.get(exact, params={**query, "graphRef": digest(default)}).status_code
+                == 404
+            )
+        assert (
+            c.get(
+                f"native/workflows/{manual}/editor-graph",
+                params={**query, "graphRef": digest(preview)},
+            ).status_code
+            == 404
+        )
+        scope.sub = "bob"
+        assert c.get(route, params=bound).status_code == 404
+        scope.sub = "alice"
+        for removed in ("derived", "frame"):
+            scope.assets = [
+                (asset, "red", pid, 1) for asset, pid in ids.items() if asset != removed
+            ]
+            assert c.get(route, params=bound).status_code == 404
+
+        # The protected parent relation does not bridge two print attempts.
+        attempt = {
+            "source": "MediaWorker",
+            "key": "attemptRef",
+            "values": ["different-attempt"],
+        }
+        assert update(c, "derived", "red", 2, attributes=[*lineage, attempt]).is_success
+        scope.assets = [
+            (asset, "red", pid, 2 if asset == "derived" else 1)
+            for asset, pid in ids.items()
+        ]
+        assert c.get(route, params=bound).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"class_type": "LoadImage", "inputs": {"image": "elsewhere"}},
+        {"class_type": "PixlStashPictureLoader", "inputs": {"picture_ids": "5"}},
+        {
+            "class_type": "PixlStashPictureLoader",
+            "inputs": {"picture_ids": "1", "token": "other"},
+        },
+        {"class_type": "ImageInvert", "inputs": {"image": ["9", 0]}},
+        {"class_type": "ImageInvert", "inputs": {"image": ["1", 0]}},
+        {"class_type": "ImageInvert", "inputs": {"image": ["2", 0]}},
+        {"class_type": "ImageInvert", "inputs": {"image": ["2", False]}},
+    ],
+)
+def test_private_cpu_prompt_refuses_unknown_nodes_and_invalid_links(changed):
+    assert (
+        portable_prompt(
+            {
+                "1": changed,
+                "2": {"class_type": "PreviewImage", "inputs": {"images": ["1", 0]}},
+            }
+        )
+        is None
+    )
+
+
+def test_external_source_prompt_matches_mediaworker_acceptance_png(tmp_path):
+    # The externally published 3x2 blue PNG contains the actual Comfy API prompt.
+    png = base64.b64decode(
+        b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAABCXRFWHRwcm9tcHQAeyIxMSI6"
+        b"eyJjbGFzc190eXBlIjoiUGl4bFN0YXNoUGljdHVyZUxvYWRlciIsImlucHV0cyI6eyJwaWN0"
+        b"dXJlX2lkcyI6IjEifX0sIjI1Ijp7ImNsYXNzX3R5cGUiOiJJbWFnZUludmVydCIsImlucHV0"
+        b"cyI6eyJpbWFnZSI6WyIxMSIsMF19fSwiMzkiOnsiY2xhc3NfdHlwZSI6IlBpeGxTdGFzaFBp"
+        b"Y3R1cmVTYXZlciIsImlucHV0cyI6eyJmaWxlbmFtZV9wcmVmaXgiOiJmcmFtZSIsImltYWdl"
+        b"cyI6WyIyNSIsMF0sInNhdmVfd29ya2Zsb3ciOmZhbHNlfX19ZpgoNgAAACt0RVh0VGl0bGUA"
+        b"Q29tcGFjdCBQTE0yIHdvcmtzcGFjZSB3b3JrZmxvdyBwcm9vZnUV0yMAAAAPSURBVHicY2Bg"
+        b"+A9DMBYANd4F++KWYJ4AAAAASUVORK5CYII="
+    )
+    assert (
+        hashlib.sha256(png).hexdigest()
+        == "3e92fcabea56453f35da7be90f626797bf4ba003ce8905f6cbd40b8cfe78b456"
+    )
+    scope = SimpleNamespace(
+        iss="issuer", sub="a", sid="s", assets=[], library_ids=["blue"]
+    )
+    asset = "blue-frame"
+    ref = "fad24495832b0eab0daa41f5919557807f687493d26c787f8e3d2842f1977878"
+
+    def registry(request, access, set_id, *, asset_id=None):
+        if (
+            asset_id == asset
+            and request.headers.get("Authorization") == "Bearer operator"
+        ):
+            return {
+                "assetId": asset,
+                "pictureId": scope.assets[0][2],
+                "libraryId": "blue",
+                "name": "Edit",
+                "graph": {
+                    "1": {
+                        "class_type": "PixlStashPictureLoader",
+                        "inputs": {"picture_ids": "1"},
+                    },
+                    "2": {"class_type": "PreviewImage", "inputs": {"images": ["1", 0]}},
+                },
+            }
+
+    with native_inventory(tmp_path, scope, registry) as (client, _, _vault):
+        device_set = provision(client, "blue")
+        task = client.post(
+            "pictures/import",
+            headers={**headers("blue"), "Idempotency-Key": asset},
+            files={"file": ("source.png", png, "image/png")},
+        ).json()["task_id"]
+        pid = result(client, "blue", task)
+        assert member(client, "blue", device_set, pid).is_success
+        assert update(client, asset, "blue", 1).is_success
+        scope.assets.append((asset, "blue", pid, 1))
+        query = {"workspaceLibraryId": "blue", "assetId": asset, "set_id": device_set}
+        response = client.get("native/workflows", params=query).json()
+        (card,) = response["cards"]
+        source = {"assetId": asset, "pictureId": pid, "libraryId": "blue"}
+        assert response["editorSources"] == [source]
+        key = "embedded:" + ref
+        assert card["editorSource"] == {**source, "workflowId": key, "graphRef": ref}
+        detail = client.get("native/workflows/" + key, params=query).json()
+        assert detail["editorNodeTypes"] == [
+            "ImageInvert",
+            "PixlStashPictureLoader",
+            "PixlStashPictureSaver",
+        ]
+        assert (
+            client.get(
+                "native/workflows/" + key + "/editor-graph",
+                params={**query, "graphRef": ref},
+                headers={"Authorization": "Bearer viewer"},
+            ).status_code
+            == 404
+        )
+        reply = client.get(
+            "native/workflows/" + key + "/editor-graph",
+            params={**query, "graphRef": ref},
+            headers={"Authorization": "Bearer operator"},
+        )
+        raw = reply.json()["graphJson"]
+        assert hashlib.sha256(raw.encode("utf-8")).hexdigest() == ref
+        with Image.open(BytesIO(png)) as image:
+            assert raw == image.info["prompt"]

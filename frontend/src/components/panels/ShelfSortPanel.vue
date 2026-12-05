@@ -31,7 +31,7 @@
       />
       <!-- A tie-break inside each group, not a place: the groups and the sort
            stay as they are, and a favourite leads its own group. -->
-      <label class="tbm-check fm-check shelf-sort-favourites">
+      <label v-if="!isDeviceCatalog" class="tbm-check fm-check shelf-sort-favourites">
         <input
           type="checkbox"
           :checked="view.favouritesFirst"
@@ -41,7 +41,7 @@
         />
         <span class="fm-check-label">Favourites first</span>
       </label>
-      <p class="tbm-footer">
+      <p v-if="!isDeviceCatalog" class="tbm-footer">
         Inside each group, favourites lead and the sort orders the rest. Off, a
         favourite sits where the sort puts it.
       </p>
@@ -71,6 +71,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 import { computed } from "vue";
 import {
   GRID_GROUP_BY,

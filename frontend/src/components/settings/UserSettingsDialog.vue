@@ -1,4 +1,5 @@
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 import { computed, nextTick, ref, watch } from "vue";
 import { isReadOnly, logout } from "../../utils/apiClient";
 import AppDialog from "../widgets/AppDialog.vue";
@@ -142,7 +143,7 @@ const navGroups = computed(() =>
           id: "models",
           icon: "folder-multiple-outline",
           label: "Model folders",
-          show: !isReadOnly.value,
+          show: isDeviceCatalog || !isReadOnly.value,
         },
         {
           // The ai-toolkit install LoRA training runs on. Runs themselves are
@@ -405,7 +406,7 @@ watch(
         />
       </div>
       <div
-        v-if="!isReadOnly"
+        v-if="isDeviceCatalog || !isReadOnly"
         v-show="settingsTab === 'models'"
         id="settings-pane-models"
         class="settings-pane"

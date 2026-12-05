@@ -7,7 +7,7 @@
     >
       <template #end>
         <button
-          class="mrs-icon"
+          v-if="!isDeviceCatalog" class="mrs-icon"
           type="button"
           aria-label="Edit name, type and base model…"
           data-testid="mrm-rename"
@@ -54,7 +54,7 @@
     </ModelsRailSection>
 
     <ModelsRailSection
-      section-key="insets"
+      v-if="!isDeviceCatalog" section-key="insets"
       title="In sets"
       :count="setNames.length"
     >
@@ -103,7 +103,7 @@
     </ModelsRailSection>
 
     <ModelsRailSection
-      v-if="isTrainedLora"
+      v-if="!isDeviceCatalog && isTrainedLora"
       section-key="train"
       title="Training"
     >
@@ -125,6 +125,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 /**
  * One model file, in the Models rail's inspector (#2168): what the file is,
  * the sets it is in, its training for a trained LoRA, and the pictures made

@@ -80,7 +80,7 @@
             />
           </div>
           <!-- Templates are not favourites; the box is Mine's alone. -->
-          <div v-if="!onTemplates" class="tbm-section">
+          <div v-if="!isDeviceCatalog && !onTemplates" class="tbm-section">
             <label class="tbm-check fm-check">
               <input
                 type="checkbox"
@@ -155,7 +155,7 @@
             >
           </button>
           <!-- The Sort panel's Favourites first box, Mine's alone there too. -->
-          <template v-if="!onTemplates">
+          <template v-if="!isDeviceCatalog && !onTemplates">
             <div class="ctx-sep" role="separator"></div>
             <button
               type="button"
@@ -364,9 +364,9 @@
               {{ withheldNames }}. Nothing has been lost.
             </p>
             <p v-else class="wfv-empty__lead">
-              A workflow arrives with the pictures it made, or as a file of its own.
+              {{ isDeviceCatalog ? "No workflows are available for these pictures." : "A workflow arrives with the pictures it made, or as a file of its own." }}
             </p>
-            <div class="wfv-empty__actions">
+            <div v-if="!isDeviceCatalog" class="wfv-empty__actions">
               <AppButton
                 size="sm"
                 variant="primary"
@@ -403,7 +403,7 @@
                are still the reader's to rename, extract or delete (#2356). One
                column at the card's width: no grid is measured here. Hidden
                while there are none, so a bare library sees only the card. -->
-          <WorkflowRecipesTab
+          <WorkflowRecipesTab v-if="!isDeviceCatalog"
             unfiled
             class="wfv-unfiled wfv-empty__recipes"
             workflow-name="Unfiled recipes"
@@ -478,6 +478,7 @@
                 @dragleave="onModelDragLeave(entry.key, $event)"
               >
                 <WorkflowCard
+                  :ref="el => registerCard(entry.key, el)"
                   :card="entry.card"
                   :selected="cardSelected(entry.key)"
                   :run-failure="runDialog.failures[entry.card.id] ?? null"
@@ -493,7 +494,7 @@
         <!-- Saved recipes whose workflow is gone (deleted, or never filed).
              The Recipes tab's own rows, laid on this grid's columns; the tab
              hides itself while there are none. -->
-        <WorkflowRecipesTab
+        <WorkflowRecipesTab v-if="!isDeviceCatalog"
           unfiled
           class="wfv-unfiled"
           workflow-name="Unfiled recipes"
@@ -518,7 +519,7 @@
       @open="openInspectorFromTab"
     />
 
-    <div v-if="!onTemplates" class="selbar-float wfv-pill-host">
+    <div v-if="!isDeviceCatalog && !onTemplates" class="selbar-float wfv-pill-host">
       <WorkflowSelectionBar
         ref="selBarRef"
         @select-all="selectAllShown"
@@ -582,6 +583,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 /**
  * The Workflows grid (v1.12 Workflows & Recipes, F1a) — on `/workflows` since
  * F1b retired the shelf. See `docs/frontend_architecture.md` §5.
@@ -695,6 +697,7 @@ const {
 
 /** The card's shelf files, by hash, for a model dropped on it. */
 function dropModels(card) {
+  if (isDeviceCatalog) return null;
   return [...(card.models ?? []), ...(card.loras ?? [])]
     .map((model) => model.sha256)
     .filter(Boolean)
@@ -1055,6 +1058,7 @@ watch(
 
 onMounted(async () => {
   store.fetchCards();
+  if (isDeviceCatalog) return;
   favourites.ensureLoaded();
   try {
     const body = await listImportFolders();
@@ -1373,6 +1377,7 @@ function moveCursor(index) {
 }
 
 function onKeyDown(event) {
+  if (isDeviceCatalog && ["Delete","Backspace","F2","h","ContextMenu"].includes(event.key)) return;
   // The sort popover owns its own keys, Escape included.
   if (sortMenuOpen.value) return;
   const entry = flatRows.value[cursorIndex.value];
@@ -1413,7 +1418,10 @@ function onKeyDown(event) {
   ) {
     event.preventDefault();
     if (entry && !store.selectedKeys.includes(entry.key)) store.select(entry.key);
-    if (!event.repeat && !store.runnableCard?.draft) runSelected();
+    if (!event.repeat && store.runnableCard && !store.runnableCard.draft) {
+      if (isDeviceCatalog) renderedCards.get(store.runnableCard.id)?.launchEditor();
+      else runSelected();
+    }
     return;
   }
   switch (event.key) {
@@ -1502,6 +1510,7 @@ function onBackgroundKeyDown(event) {
  * unfavourites leaves the grid, so the selection is pruned with it.
  */
 function toggleFavourites(keys) {
+  if (isDeviceCatalog) return;
   const on = !favourites.allFavourite("workflow", keys);
   favourites.toggle("workflow", keys);
   store.keepSelectionOnScreen();
@@ -1509,6 +1518,15 @@ function toggleFavourites(keys) {
   announcement.value = `${on ? "Favourited" : "Unfavourited"} ${
     n === 1 ? "workflow" : `${n} workflows`
   }`;
+}
+
+// The stock keyboard shortcut also applies to cards with a picture cover,
+// whose pointer action lives in the inspector rather than on the cover.
+const renderedCards = new Map();
+function registerCard(key, component) {
+  if (!isDeviceCatalog) return;
+  if (component) renderedCards.set(key, component);
+  else renderedCards.delete(key);
 }
 
 /** One of the cursor card's own `tabindex="-1"` buttons. */
@@ -1564,6 +1582,7 @@ function openPicture(pictureId) {
  * to be told and a picture-sourced one already knows.
  */
 function runCard(card) {
+  if (isDeviceCatalog) return;
   if (!card) return;
   runDialog.openRun({
     kind: "card",
@@ -1936,6 +1955,7 @@ async function confirmDelete() {
  * silently drop the other thirty-nine.
  */
 function openRowMenu(index, event) {
+  if (isDeviceCatalog) return;
   const entry = flatRows.value[index];
   if (!entry) return;
   cursorId.value = entry.id;
@@ -2164,6 +2184,7 @@ function onFileDragLeave(event) {
  * alone, so it is left to that and not reported twice.
  */
 function onFileDrop(event) {
+  if (isDeviceCatalog) return;
   if (!carriesFiles(event)) return;
   event.preventDefault();
   dragDepth = 0;

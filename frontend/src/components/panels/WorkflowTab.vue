@@ -205,7 +205,7 @@
           <template #actions>
             <!-- Fills the rows below from one of the owner's model sets, as
                  unsaved changes: nothing is written and no workflow is made. -->
-            <WorkflowUseSetMenu
+            <WorkflowUseSetMenu v-if="!isDeviceCatalog"
               ref="useSetMenu"
               :workflow-id="selectedKey || ''"
               :models="settableModels"
@@ -736,7 +736,7 @@
         >
           <template #actions>
             <AppButton
-              ref="editLorasButton"
+              v-if="!isDeviceCatalog" ref="editLorasButton"
               size="sm"
               variant="ghost"
               icon-only
@@ -871,7 +871,7 @@
         >
           <template #actions>
             <AppButton
-              v-if="detail"
+              v-if="detail && !isDeviceCatalog"
               ref="editParamsButton"
               size="sm"
               variant="ghost"
@@ -884,7 +884,17 @@
             />
           </template>
         </SectionHeader>
-        <div v-if="!paramsCollapsed" class="wftab-body">
+        <div v-if="!paramsCollapsed && detail?.editorNodeTypes" class="wftab-body">
+          <div class="wftab-kvs">
+            <p v-if="detail.card?.editorSource?.graphRef" class="wftab-note">Graph reference <code>{{ detail.card.editorSource.graphRef }}</code></p>
+            <div v-for="node in detail.editorNodeTypes" :key="node" class="wftab-row wftab-row--pair"><span>Node</span><span>{{ node }}</span></div>
+          </div>
+          <details v-if="detail.editorGraph" class="wftab-disclose">
+            <summary class="wftab-sublabel">Workflow graph</summary>
+            <pre>{{ JSON.stringify(detail.editorGraph, null, 2) }}</pre>
+          </details>
+        </div>
+        <div v-else-if="!paramsCollapsed" class="wftab-body">
           <p
             v-if="detailPending || (formHeld && defaults.length)"
             class="wftab-note wftab-quiet"
@@ -1039,7 +1049,7 @@
         >
           <template #actions>
             <AppButton
-              v-if="card.picture_count"
+              v-if="!isDeviceCatalog && card.picture_count"
               size="sm"
               variant="ghost"
               data-testid="wftab-show-pictures"
@@ -1217,7 +1227,7 @@
         </p>
       </div>
       <div
-        v-if="tab === 'workflow' && (card || multiple)"
+        v-if="tab === 'workflow' && (isDeviceCatalog ? editor.available.value : (card || multiple))"
         class="wftab-foot"
       >
         <AppButton
@@ -1225,13 +1235,15 @@
           variant="primary"
           icon-left="play"
           block
-          :aria-disabled="runTarget && !runTarget.draft ? undefined : 'true'"
+          :aria-disabled="mayRun ? undefined : 'true'"
           :aria-describedby="runDescribedBy"
           key-hint="r"
+          :disabled="isDeviceCatalog && editor.opening.value"
           @click="run"
         >
           {{ changeCount && !multiple ? "Run with changes…" : "Run…" }}
         </AppButton>
+        <p v-if="isDeviceCatalog && editor.error.value" role="alert">{{ editor.error.value }}</p>
         <!-- Beside Run…, as the ComfyUI mark: the ComfyUI-PixlStash node reads
              `?pixlstash_workflow=` and loads the graph, so without the node
              ComfyUI opens on whatever it had last. It opens what Run… runs
@@ -1245,7 +1257,7 @@
              copy of the SAVED graph and the name says so. While changes wait,
              the line below says which of the three. -->
         <AppButton
-          v-if="canOpenComfyui"
+          v-if="!isDeviceCatalog && canOpenComfyui"
           class="wftab-open"
           icon-only
           :tooltip="comfyuiOpensACopy ? 'Open a copy in ComfyUI' : 'Open in ComfyUI'"
@@ -1257,7 +1269,7 @@
           <template #icon="{ size }"><ComfyuiIcon :size="size" /></template>
         </AppButton>
         <v-menu
-          v-if="card"
+          v-if="card && !isDeviceCatalog"
           v-model="menuOpen"
           location="top end"
           origin="bottom end"
@@ -1419,6 +1431,9 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
+import { useCatalogEditor } from "../../corvus/useCatalogEditor";
+import { getWorkflowPictures } from "../../api/workflows";
 // The Workflow tab of the Workflows grid's inspector (implementation plan §F3).
 //
 // Built as a sibling of the shipped shelf's own inspector rather than a
@@ -1604,7 +1619,7 @@ watch(
 watch(
   () => route.query?.tab,
   (wanted) => {
-    if (wanted !== "recipes") return;
+    if (isDeviceCatalog || wanted !== "recipes") return;
     tab.value = "recipes";
     sidebarStore.openWorkflowInspector();
   },
@@ -1619,7 +1634,7 @@ watch(
 const tabs = computed(() => [
   { value: "workflow", label: "Workflow", icon: "mdi-sitemap-outline" },
   { value: "recipes", label: "Recipes", icon: "mdi-bookmark-outline" },
-]);
+].filter(tab => !isDeviceCatalog || tab.value === "workflow"));
 
 /** The detail of the selected card, and whether its read is still out. */
 const detail = ref(null);
@@ -1656,6 +1671,7 @@ const runFailure = computed(
   () => (card.value && runDialog.failures[card.value.id]) || null,
 );
 
+const editor = useCatalogEditor(computed(() => card.value?.editorSource?.pictureId), card);
 const runButton = ref(null);
 /**
  * Dismiss takes its own button away, so focus goes to Run…: the other thing
@@ -1806,6 +1822,11 @@ async function loadLatest(key) {
   }
   latestPending.value = true;
   try {
+    if (isDeviceCatalog) {
+      const ids = await getWorkflowPictures(key, LATEST_SHOWN);
+      if (ask === latestRead) latest.value = ids.map(id => ({id}));
+      return;
+    }
     const body = await streamPictures(
       `workflow=${encodeURIComponent(key)}&sort=DATE&descending=true`,
       { offset: 0, batchLimit: LATEST_SHOWN },
@@ -3401,7 +3422,9 @@ async function loadDetail(key, { quiet = false } = {}) {
   }
   detailPending.value = !quiet;
   try {
-    const body = await getWorkflowCard(key);
+    const body = isDeviceCatalog && card.value?.editorSource
+      ? await getWorkflowCard(key, { source:card.value.editorSource, assetId:card.value.editorSource.assetId })
+      : await getWorkflowCard(key);
     // Another card may have been selected while this was on the wire, or a
     // newer answer (the Recipes tab's write) already landed.
     if (selectedKey.value !== key || read !== detailRead) return;
@@ -3514,7 +3537,7 @@ const rereading = ref("");
  */
 const canEdit = computed(
   () =>
-    Boolean(shownChanges.value) &&
+    !isDeviceCatalog && Boolean(shownChanges.value) &&
     !settlingShown.value &&
     rereading.value !== selectedKey.value,
 );
@@ -4824,6 +4847,9 @@ function toggleHidden() {
 
 /** What Run… runs: the card on screen. Nothing while several are selected. */
 const runTarget = computed(() => (multiple.value ? null : card.value));
+const mayRun = computed(() => isDeviceCatalog
+  ? editor.available.value && !editor.opening.value
+  : Boolean(runTarget.value && !runTarget.value.draft));
 
 /** Why Run… refuses, when it is a reason worth a sentence. */
 const runDescribedBy = computed(() => {
@@ -4851,6 +4877,7 @@ const openDescribedBy = computed(() => {
  * nothing to explain.
  */
 function run() {
+  if (isDeviceCatalog) return editor.launch();
   const target = runTarget.value;
   if (!target || target.draft) return;
   runDialog.openRun({
@@ -4894,8 +4921,9 @@ watch(
     // The read kept is the last workflow's. Coming straight back to that one
     // must not draw it again as read: a write of it may have answered since.
     changesRead.value = null;
-    void loadChanges(key);
+    if (!isDeviceCatalog) void loadChanges(key);
     void loadDetail(key);
+    if (isDeviceCatalog) return;
     void loadChain(key);
     void loadFormInputs(key);
   },
@@ -4907,7 +4935,7 @@ watch(
 watch(
   () => [selectedKey.value, coverPictureId.value],
   ([key]) => {
-    void loadSummary(key);
+    if (!isDeviceCatalog) void loadSummary(key);
   },
   { immediate: true },
 );

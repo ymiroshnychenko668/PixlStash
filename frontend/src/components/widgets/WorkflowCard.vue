@@ -23,7 +23,7 @@
         >Not runnable until ComfyUI has saved it</span
       >
       <AppButton
-        variant="outline"
+        v-if="!isDeviceCatalog" variant="outline"
         size="sm"
         tabindex="-1"
         data-testid="wf-card-finish"
@@ -114,13 +114,16 @@
         >
       </span>
       <AppButton
+        v-if="!isDeviceCatalog || editor.available.value"
         variant="outline"
         size="sm"
         icon-left="play"
+        :disabled="isDeviceCatalog && editor.opening.value"
         tabindex="-1"
-        @click="emit('run')"
+        @click="isDeviceCatalog ? editor.launch() : emit('run')"
         >Run it…</AppButton
       >
+      <span v-if="isDeviceCatalog && editor.error.value" role="alert">{{ editor.error.value }}</span>
     </div>
 
     <!-- The visible rows are hidden from assistive tech: the card's own label
@@ -206,7 +209,7 @@
       <!-- The favourite leads the row (#1578): filled when it is one, and the
            outline on the pointer's card. Its own button, so it takes the
            click here; the row is `pointer-events: none` around it. -->
-      <FavouriteHeart
+      <FavouriteHeart v-if="!isDeviceCatalog"
         variant="cover"
         :on="favourite"
         :label="card.name"
@@ -253,6 +256,8 @@
 </template>
 
 <script setup>
+import { useCatalogEditor } from "../../corvus/useCatalogEditor";
+import { isDeviceCatalog } from "../../corvus/profile";
 // The uniform workflow card (v1.12 Workflows & Recipes, "The same in all three
 // alternatives"). A cover at a fixed 6:5 whose tracks come from the strip it
 // was handed - one picture across the whole box, two as a pair of columns,
@@ -328,6 +333,11 @@ const props = defineProps({
   favourite: { type: Boolean, default: false },
 });
 
+const editor = useCatalogEditor(
+  computed(() => props.card.editorSource?.pictureId),
+  computed(() => props.card),
+);
+defineExpose({ launchEditor: editor.launch });
 const emit = defineEmits(["run", "toggle-favourite"]);
 
 /**

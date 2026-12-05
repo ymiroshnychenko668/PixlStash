@@ -882,7 +882,7 @@
                          chip (#1962). An engine is PixlStash's own and is not
                          curated, so its chip stays a chip. -->
                     <span
-                      v-if="row.file_kind === 'engine'"
+                      v-if="isDeviceCatalog || row.file_kind === 'engine'"
                       class="shelf-chip"
                       :title="shelfTypeLabel(row)"
                       >{{ shelfTypeLabel(row) }}</span
@@ -948,7 +948,7 @@
                            pointing at it turns "guessed" into "confirm", and
                            clicking writes the guess as the owner's answer. -->
                       <button
-                        v-if="baseModelCell(row).guess"
+                        v-if="!isDeviceCatalog && baseModelCell(row).guess"
                         type="button"
                         class="shelf-name-tag shelf-base-guess"
                         :aria-label="`Guessed: confirm ${baseModelCell(row).text} as the base model`"
@@ -1133,7 +1133,7 @@
          second pill below: its verbs touch no file. The two selections can be
          held together (Ctrl+click, Ctrl+A), and then both pills are up side by
          side, each with its own verbs. -->
-    <div v-if="isShelfTab" ref="selFloatEl" class="selbar-float">
+    <div v-if="isShelfTab && !isDeviceCatalog" ref="selFloatEl" class="selbar-float">
       <ShelfSelectionBar
         ref="selBarRef"
         :sets="hideableSets"
@@ -1259,6 +1259,7 @@
 </template>
 
 <script setup>
+import { isDeviceCatalog } from "../../corvus/profile";
 import {
   computed,
   nextTick,
@@ -2044,6 +2045,7 @@ function onDragMove(event) {
  * @returns {boolean} whether anything was picked up.
  */
 function startDrag(row) {
+  if (isDeviceCatalog) return;
   if (!store.isSelected(row.id)) {
     // A row that cannot move refuses here, before it takes the selection: a
     // stray drag on an offline row must not drop forty selected ones.
@@ -2370,6 +2372,7 @@ function shelfOwnsTheKey(event) {
  * them, once per repeat.
  */
 function onShelfKeydown(event) {
+  if (isDeviceCatalog && event.key !== "Escape") return;
   // H toggles a favourite (#1578), before the Escape/Delete gate below, which
   // would otherwise return first. Claimed only when the shelf owns the key.
   if (isFavouriteKey(event)) {
@@ -2558,7 +2561,7 @@ const ownSelection = computed(() => store.selectedRows);
 
 onMounted(() => window.addEventListener("keydown", onShelfKeydown));
 // The favourites are read once for the shelf; the store shares that read.
-onMounted(() => favourites.ensureLoaded());
+onMounted(() => !isDeviceCatalog && favourites.ensureLoaded());
 onUnmounted(() => window.removeEventListener("keydown", onShelfKeydown));
 
 // ── Hand-made workflow sets (#1520) ─────────────────────────────────────────
@@ -3529,6 +3532,7 @@ onMounted(() => {
 });
 
 function onRowKeydown(row, event) {
+  if (isDeviceCatalog && !["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
   const drawn = drawnRows.value;
   const index = drawn.findIndex((drawnRow) => drawnRow.key === row.rowKey);
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -3614,6 +3618,7 @@ let editingSeed = "";
 
 /** Put the field on a row, seeded with the name it shows and selected. */
 function startRename(row) {
+  if (isDeviceCatalog) return;
   editingRow = row;
   editingRowKey.value = row.rowKey;
   // Seeded with the SHOWN name, selected, so typing replaces it and an edit is
@@ -3670,6 +3675,7 @@ function startRenameSelected() {
  * select, then right-click one of them - would silently drop the other 39.
  */
 function openRowMenu(row, event) {
+  if (isDeviceCatalog) return;
   focusedRowKey.value = row.rowKey;
   if (!store.isSelected(row.id)) {
     store.selectFromClick(row.id, {}, orderedRowIds.value);
@@ -3737,6 +3743,7 @@ function pickMember(row, member, event) {
 
 /** Right-click a member: the same file-manager rule `openRowMenu` follows. */
 function openMemberMenu(row, member, event) {
+  if (isDeviceCatalog) return;
   focusedRowKey.value = memberKey(row, member);
   if (!store.isSelected(member.id)) {
     store.selectFromClick(member.id, {}, orderedRowIds.value);
@@ -3850,6 +3857,7 @@ let editingBaseRow = null;
  * across rescans.
  */
 function startBaseModelEdit(row) {
+  if (isDeviceCatalog) return;
   editingBaseRow = row;
   editingBaseKey.value = row.rowKey;
   editingBase.value = baseModelCell(row).text;
@@ -4103,6 +4111,7 @@ const NO_MODELS_LINE =
   "No models found. PixlStash lists what it finds in the model folders registered on this machine.";
 /** What an empty place says in its own words; Show's own empty state is above. */
 const emptyPlaceLine = computed(() => {
+  if (isDeviceCatalog && !store.rows.length) return "No models are available for these pictures.";
   // An empty shelf says so on every place: "every model is in a set" would be
   // true of nothing.
   if (!store.placeCounts.all) return NO_MODELS_LINE;
@@ -4676,8 +4685,9 @@ onMounted(() => {
   // dialog reads it. Opening the dialog while this first fetch is in flight
   // would show an empty list with no "Reading the registered folders…" state.
   // Unawaited already means it does not hold up the shelf.
-  foldersStore.refreshDevices();
   foldersStore.refresh();
+  if (isDeviceCatalog) return;
+  foldersStore.refreshDevices();
   // Where ComfyUI loads each kind from, for the folder marks (#2205).
   foldersStore.loadComfyuiReads();
   // The names, colours and thumbnails behind the assignment rings. Cached
@@ -4707,7 +4717,7 @@ watch(
   (isLoaded) => {
     if (isLoaded) return;
     store.fetchRows();
-    store.loadWorkflowSets();
+    if (!isDeviceCatalog) store.loadWorkflowSets();
   },
 );
 </script>

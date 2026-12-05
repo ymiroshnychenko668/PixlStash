@@ -1,6 +1,6 @@
 # Corvus device catalog
 
-The dedicated FastAPI entry point serves the PixlStash 2.0.4 Vue app. Its ImageGrid, Lightbox and Sets sidebar use the scoped catalog API. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
+The dedicated FastAPI entry point serves the PixlStash 2.0.4 Vue app. Media, Workflows and Models use the scoped catalog API. Open a published photo in the Lightbox to edit it. One registered PixlStash vault holds every device collection. The desktop and stock server continue to use their existing 2.0.4 login and import API with ordinary vaults. Opening a marked device vault requires the dedicated entry point.
 
 ## Run
 
@@ -36,6 +36,7 @@ User mutations require an allowed Origin and `X-Corvus-CSRF: 1`. Each catalog re
 | URL or parameter | Behavior |
 | --- | --- |
 | `/`, `/set/{id}` | All authorized pictures or a device/personal collection. Opening a set checks current access and personal ownership before returning HTML. |
+| `/workflows`, `/models` | The stock workflow library and model shelf. An optional decimal `set_id` preserves the selected collection. |
 | `workspaceLibraryId=<UUID>` | Limits the gallery to that Worker library. |
 | `attemptRef`, `filters` | An attempt requires its library. Supply PLM filters as a URL-encoded JSON object. The BFF intersects the current catalog decision with the paged Worker assets for that library and attempt, or workspace assets for global filters. Counts, search, metadata, thumbnails and originals use the same intersection. |
 | `assetId=<Worker UUID>` | Opens the native Lightbox after validating the published picture against the selected set and scope. |
@@ -49,6 +50,18 @@ For the workspace iframe, pass `returnTo` with the complete shell URL. Anonymous
 The gallery reports an authorized personal set to the active workspace parent as `{type:"pixlstash.collection",libraryId,setId}`. The set ID is an exact decimal string. A device set or All media sends `setId: null`. All media in a global workspace sends `libraryId: null`. The shell records the selection in its current history entry. Browser Back reopens it through the same subject and library checks.
 
 The restricted app exposes no stock admin, token creation, shared exports, MCP or unfiltered event stream. The embedded host must close its frame on logout. Pin the registered vault UUID at restore, replay Worker ACL revocations and deletion versions, then resume publication. Keep current `logout.db` and Pinterest consent state outside rollback of hub and vault snapshots. If the continuity of Pinterest state cannot be established, take the service offline, discard restored Pinterest credentials and require fresh consent before enabling the source.
+
+## Workflows, Models and the editor
+
+The full workspace embeds PixlStash with `embed=1`, its registered `parentOrigin` and a validated `returnTo` for `/workspace/pixlstash`. The device BFF marks this frame so all three native tabs are available. SDK pickers stay on Media. Workflows and Models also open directly on the catalog origin.
+
+Workflow cards are scoped to published source pictures. The model shelf reads the dedicated PixlStash hub and shows models referenced by visible pictures or assigned to accessible sets. Published sources, library access and the active attempt constrain those reads.
+
+PixlStash uses its existing `media:view` session to resolve the picture, collection and attempt. The full workspace frame asks its registered parent for `{type:"pixlstash.editor.describe",requestId,libraryId,assetId}`. The shell checks the operator's current access with `GET /v1/workspace?section=comfyui&libraryId=…&assetId=…` and the active attempt. It replies with `{type:"workspace.editor.description",requestId,libraryId,assetId,editorWorkflow}`. Both sides verify the origin and window. A matching reply contains the installed workflow description or `null`.
+
+Lightbox **Edit** sends `{type:"pixlstash.edit",libraryId,assetId}` after an explicit click. Opening a Workflows card also supplies its `workflowId` and `graphRef`. The installed frame workflow has ID `worker:source-frame`. An embedded PNG prompt without a hub entry has ID `embedded:<sha256>`. Distinct runnable variants of a stock workflow group use `<stock-id>@<sha256>`. The reference hashes the canonical UTF-8 API prompt, including its node IDs, inputs and links.
+
+The editor BFF authenticates the operator and reads a selected historical prompt from `GET /api/v1/native/workflows/{workflowId}/editor-graph` with `workspaceLibraryId`, `assetId`, `graphRef` and optional `attemptRef`. The response binds the canonical `graphJson` string to those identifiers. Compatible prompts use the isolated picture loader, supported image operations and output nodes. The editor verifies the reference and starts the session with its own CSRF check. Picture Saver publishes the derived PNG in the source library and attempt with `MediaWorker.sourceAssetId`. The shell reopens it by UUID.
 
 ## Publication API
 
@@ -73,6 +86,6 @@ The optional personal Pinterest source has its own authorization, scopes, encryp
 python -m pytest -q tests/test_corvus_*.py
 ```
 
-The fork workflow **Corvus device catalog** builds the frontend, verifies that authorized documents on both routes serve the upstream entry module and initializes a fresh CPU vault.
+The fork workflow **Corvus device catalog** builds the frontend, verifies that authorized documents on all four routes serve the upstream entry module and initializes a fresh CPU vault.
 
 The device gallery opens `/ws/updates` on its own origin with the catalog session cookie. The first message and subsequent changes to that user's Worker decision emit `{"type":"catalog.invalidate"}`. The gallery clears its cached view and reloads from the authorized REST endpoints. The server rechecks the session and scoped decision every five seconds. Access denial, expiry or a failed decision closes the connection. The browser clears the view on disconnection and reconnects through its session check.

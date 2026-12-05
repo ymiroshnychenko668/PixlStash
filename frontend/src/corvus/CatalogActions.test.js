@@ -15,6 +15,7 @@ let wrapper;
 vi.mock("vue-router", () => ({ useRoute: () => ({ query: {} }) }));
 vi.mock("./profile", () => ({
   isDeviceCatalog: true,
+  workspaceFrame: () => Boolean(document.querySelector('meta[name="pixlstash-workspace-frame"]')),
   get catalogSetId() { return location.pathname.split("/")[2]; },
   get workspaceLibraryId() { return new URLSearchParams(location.search).get("workspaceLibraryId"); },
   addCatalogScope(params) {
@@ -26,20 +27,26 @@ vi.mock("./profile", () => ({
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
-  document.querySelector('meta[name="pixlstash-parent-origin"]')?.remove();
+  document.querySelectorAll('meta[name^="pixlstash-"]').forEach(meta => meta.remove());
   history.replaceState(null, "", "/");
   sessionContext.value = null;
   vi.unstubAllGlobals();
 });
 
-function open(path, { sets = [device, personal], deny = false, sdk = false, standalone = false, members } = {}) {
+function open(path, { sets = [device, personal], deny = false, sdk = false, standalone = false, workspace = false, pinterest = false, members } = {}) {
   history.replaceState(null, "", path);
   const send = vi.fn();
   if (!standalone) vi.stubGlobal("parent", { postMessage: send });
-  if (sdk) {
+  if (workspace) {
+    const marker = document.createElement("meta");
+    marker.name = "pixlstash-workspace-frame";
+    marker.content = "1";
+    document.head.appendChild(marker);
+  }
+  if (sdk || workspace) {
     const meta = document.createElement("meta");
     meta.name = "pixlstash-parent-origin";
-    meta.content = host;
+    meta.content = workspace ? shell : host;
     document.head.appendChild(meta);
   }
   sessionContext.value = { workspaceOrigin: shell };
@@ -50,7 +57,7 @@ function open(path, { sets = [device, personal], deny = false, sdk = false, stan
     if (pathname === "/api/v1/pictures" && members) return members;
     const ok = !(deny && pathname === "/api/v1/pictures");
     const result = pathname.endsWith("/picture_sets") ? sets :
-      pathname.endsWith("/pinterest/status") ? { enabled: false } : { id: 17, assetId: asset };
+      pathname.endsWith("/pinterest/status") ? { enabled: pinterest } : { id: 17, assetId: asset };
     return { ok, status: ok ? 200 : 404, json: async () => result };
   }));
   wrapper = mount(CatalogActions, { global: {
@@ -111,4 +118,17 @@ it("sends explicit selection and close only to the registered SDK parent", async
   await close.trigger("click");
   expect(send.mock.calls).toEqual([[{type:"media.select",assetId:asset},host],[{type:"media.close"},host]]);
   expect(wrapper.findAll("button")).toHaveLength(2);
+});
+
+it.each([false,true])("renders only available Pinterest actions in a verified workspace, enabled=%s", async pinterest => {
+  open("/set/1?embed=1&workspaceLibraryId=" + lib, {workspace:true,pinterest});
+  await flushPromises();
+  expect(wrapper.findAll("button").map(button => button.text())).toEqual(pinterest ? ["Мои доски Pinterest"] : []);
+  expect(wrapper.find(".catalog-actions").exists()).toBe(pinterest);
+});
+
+it("offers sign out in standalone mode", async () => {
+  open("/", {standalone:true});
+  await flushPromises();
+  expect(wrapper.findAll("button").map(button => button.text())).toEqual(["Sign out"]);
 });
