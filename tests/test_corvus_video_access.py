@@ -248,6 +248,20 @@ def test_changed_or_redirected_video_source_never_delivers_bytes(
         assert "location" not in response.headers
         assert upstream.bodies[-1].closed and not upstream.bodies[-1].reads
 
+    # Logout can complete between the catalog decision and the first video byte.
+    fetch = requests.request
+
+    def end_session_after_fetch(*args, **kwargs):
+        response = fetch(*args, **kwargs)
+        r.provider.end_session("viewer-session")
+        return response
+
+    upstream.status, upstream.overrides = 200, {}
+    monkeypatch.setattr(requests, "request", end_session_after_fetch)
+    response = r.client.get(source, headers=viewer)
+    assert response.status_code == 401 and CONTENT not in response.content
+    assert upstream.bodies[-1].closed and not upstream.bodies[-1].reads
+
 
 def test_scoped_video_denials_precede_source_and_metadata(
     recording, monkeypatch, tmp_path
