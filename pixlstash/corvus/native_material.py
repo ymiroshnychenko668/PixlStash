@@ -2,6 +2,7 @@
 
 import json
 import re
+import ssl
 from typing import Annotated
 from uuid import UUID
 
@@ -146,7 +147,10 @@ def make_native_material_router(vault, identity):
             headers["Content-Length"] = length
         try:
             async with httpx.AsyncClient(
-                follow_redirects=False, timeout=httpx.Timeout(60, connect=3)
+                trust_env=False,
+                verify=ssl.create_default_context(),
+                follow_redirects=False,
+                timeout=httpx.Timeout(60, connect=3),
             ) as client:
                 result = await client.post(
                     url,
