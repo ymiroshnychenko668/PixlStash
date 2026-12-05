@@ -338,7 +338,7 @@
 
 <script setup>
 import { ref, computed, nextTick, onUnmounted, useId, watch } from "vue";
-import { API_BASE_URL, isReadOnly } from "../../utils/apiClient";
+import { API_BASE_URL, canEditCatalogLibrary, isReadOnly } from "../../utils/apiClient";
 import { isDeviceCatalog } from "../../corvus/profile";
 import {
   patchPicture,
@@ -390,8 +390,9 @@ const props = defineProps({
 // Compose the app-wide read-only (token capability) with the data-state lock.
 // The lock takes tooltip precedence, but for gating either one makes the panel
 // read-only.
-const readOnly = computed(() => isReadOnly.value || props.locked ||
-  (isDeviceCatalog && !props.image?.catalogEditable));
+const readOnly = computed(() => props.locked || (isDeviceCatalog
+  ? !canEditCatalogLibrary(props.image?.libraryId)
+  : isReadOnly.value));
 
 const emit = defineEmits([
   "update-description",

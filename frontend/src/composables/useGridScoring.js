@@ -1,6 +1,6 @@
 import { computed, nextTick } from "vue";
 import { isDeviceCatalog } from "../corvus/profile";
-import { isReadOnly } from "../utils/apiClient";
+import { canEditCatalogLibrary, isReadOnly } from "../utils/apiClient";
 import {
   applyScores,
   getGuestScores,
@@ -66,7 +66,8 @@ export function useGridScoring({
   // SCORING
   // ============================================================
   async function setScore(img, n) {
-    if (isReadOnly.value) {
+    if (isDeviceCatalog && !canEditCatalogLibrary(img.libraryId)) return;
+    if (!isDeviceCatalog && isReadOnly.value) {
       setGuestScore(img, n);
       return;
     }
@@ -773,7 +774,12 @@ export function useGridScoring({
     const keys = new Set(
       (imageIds ?? []).map((id) => getPictureId(id)).filter((id) => id !== null),
     );
-    if (!keys.size || isReadOnly.value) return false;
+    if (!keys.size || (!isDeviceCatalog && isReadOnly.value)) return false;
+    if (isDeviceCatalog) {
+      const allowed = allGridImages.value.filter(img =>
+        img && keys.has(String(img.id)) && canEditCatalogLibrary(img.libraryId));
+      if (new Set(allowed.map(img => String(img.id))).size !== keys.size) return false;
+    }
     const before = new Map();
     for (const img of allGridImages.value) {
       const key = getPictureId(img?.id);

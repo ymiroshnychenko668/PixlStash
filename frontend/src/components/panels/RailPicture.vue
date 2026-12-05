@@ -39,12 +39,12 @@
       <!-- The same strip as the grid tile: five stars, a hairline, the heart.
            It rates and favourites through the grid's own paths (App.vue), so
            the tile and the rail cannot disagree. -->
-      <div v-if="!isDeviceCatalog" class="rail-picture__strip">
+      <div v-if="!isDeviceCatalog || catalogEditable" class="rail-picture__strip">
         <StarRatingOverlay
-          :score="score"
+          :score="isDeviceCatalog ? card?.score ?? image?.score ?? 0 : score"
           :readonly="readonly"
           icon-size="18"
-          :favouritable="favouritable"
+          :favouritable="isDeviceCatalog ? catalogEditable : favouritable"
           :favourite="Boolean(card?.favourite)"
           @set-score="emit('set-score', $event)"
           @toggle-favourite="emit('toggle-favourite')"
@@ -229,7 +229,7 @@
 <script setup>
 import { computed, ref, useId, watch } from "vue";
 import { isDeviceCatalog } from "../../corvus/profile";
-import { isReadOnly } from "../../utils/apiClient";
+import { canEditCatalogLibrary, isReadOnly } from "../../utils/apiClient";
 import {
   openPictureLocation,
   pictureThumbnailUrl,
@@ -309,6 +309,7 @@ const emit = defineEmits([
   "pick-title",
 ]);
 
+const catalogEditable = computed(() => isDeviceCatalog && canEditCatalogLibrary(props.card?.libraryId ?? props.image?.libraryId));
 const titleHovered = ref(false);
 // The description panel marks the title being pointed at, the host's or this.
 const descriptionMark = computed(
