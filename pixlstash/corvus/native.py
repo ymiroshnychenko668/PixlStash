@@ -67,8 +67,10 @@ def _native_sets(conn, params):
     where = "WHERE s.id=:set_id" if params["set_id"] is not None else ""
     rows = conn.exec_driver_sql(
         f"""WITH visible AS MATERIALIZED ({_VISIBLE})
-            SELECT s.*, COUNT(v.id) AS picture_count, MAX(v.id) AS cover
+            SELECT s.*, details.description, details.set_icon, details.set_color,
+                   COUNT(v.id) AS picture_count, MAX(v.id) AS cover
             FROM ({_SETS}) s
+            LEFT JOIN pictureset details ON s.personal=1 AND details.id=s.id
             LEFT JOIN picturesetmember m ON m.set_id=s.id
             LEFT JOIN visible v ON v.id=m.picture_id AND v.library_id=s.libraryId
             {where} GROUP BY s.id ORDER BY s.name, s.id""",
@@ -81,6 +83,9 @@ def _native_sets(conn, params):
             "libraryId": row["libraryId"],
             "name": row["name"],
             "personal": bool(row["personal"]),
+            "description": row["description"],
+            "set_icon": row["set_icon"],
+            "set_color": row["set_color"],
             "picture_count": row["picture_count"],
             "thumbnail_url": _thumbnail_path(row["cover"])
             if row["cover"] is not None

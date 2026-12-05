@@ -87,6 +87,15 @@ class PersonalCollection(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)
     ]
 
+    description: Annotated[str, Field(max_length=4096)] | None = None
+    set_icon: (
+        Annotated[str, StringConstraints(pattern=r"^(cards|mdi-[a-z0-9-]{1,60})$")]
+        | None
+    ) = None
+    set_color: (
+        Annotated[str, StringConstraints(pattern=r"^#[a-fA-F0-9]{6}$")] | None
+    ) = None
+
 
 class PersonalTags(BaseModel):
     tags: list[
@@ -248,7 +257,9 @@ def create_personal_collection(vault, access, body):
         ).scalar():
             raise HTTPException(404, "Library not found")
         set_id = conn.exec_driver_sql(
-            "INSERT INTO pictureset (name, locked) VALUES (?,0)", (body.name,)
+            """INSERT INTO pictureset (name, description, set_icon, set_color, locked)
+                   VALUES (?, ?, ?, ?, 0)""",
+            (body.name, body.description, body.set_icon, body.set_color),
         ).lastrowid
         conn.exec_driver_sql(
             "INSERT INTO corvus_collection (set_id, library_id, issuer, subject) VALUES (?,?,?,?)",
