@@ -1,4 +1,4 @@
-"""Read the stock workflow and model catalog within the caller's publication scope."""
+"""Serve the stock workflow and model catalog within the caller's publication scope."""
 
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -10,6 +10,8 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from pixlstash.corvus.editor import editor_sources
+from pixlstash.corvus.identity import require_catalog_edit
+from pixlstash.corvus.inventory_fields import can_edit, read_fields, write_fields
 from pixlstash.corvus.gallery import _SETS, _VISIBLE, _scope, _set
 from pixlstash.corvus.workflow_prompt import (
     graph_json,
@@ -19,10 +21,17 @@ from pixlstash.corvus.workflow_prompt import (
     publication_context,
 )
 from pixlstash.hub.workflow_cards import CORE_RULE_VERSION, variant_workflow_id
-from pixlstash.routes.model_shelf import ADAPTER_BLOCK_FILE_KINDS, ModelResponse
+from pixlstash.routes.model_shelf import (
+    ADAPTER_BLOCK_FILE_KINDS,
+    CURATABLE_CAPABILITIES,
+    FILE_KINDS,
+    ModelEditRequest,
+    ModelResponse,
+)
 from pixlstash.routes.workflows import (
     MAX_SAMPLE_PICTURES,
     WorkflowCard,
+    WorkflowCardEdit,
     WorkflowCardDetail,
 )
 from pixlstash.services.workflow_card_service import COVER_DEPTH, ONE_OFF_PICTURES
@@ -34,7 +43,7 @@ from pixlstash.services.workflow_hash import (
 )
 from pixlstash.services.workflow_identity import WORKFLOW_KEY_VERSION
 from pixlstash.trusted_sqlite import TrustedSQLiteLocationError, checked_read_connection
-from pixlstash.utils.known_base_models import completions
+from pixlstash.utils.known_base_models import completions, fold
 
 
 def selected_set(request: Request):
@@ -80,21 +89,20 @@ def _visible(vault, access, set_id, *, models=False):
             .mappings()
             .all()
         )
-        attached = set()
+        attached = defaultdict(set)
         if models:
             # Only explicit assignments to an authorized set in THIS selection.
             # A character attachment or a different user's set cannot grant a read.
-            attached.update(
-                conn.exec_driver_sql(
-                    f"""WITH visible AS ({_VISIBLE}), sets AS ({_SETS})
-                    SELECT DISTINCT a.adapter_sha256 FROM adapter_attachment a
+            for digest, library in conn.exec_driver_sql(
+                f"""WITH visible AS ({_VISIBLE}), sets AS ({_SETS})
+                    SELECT DISTINCT a.adapter_sha256, s.libraryId FROM adapter_attachment a
                     JOIN sets s ON a.entity_type='set' AND s.id=a.entity_id
                     JOIN picturesetmember m ON m.set_id=s.id
                     JOIN visible v ON v.id=m.picture_id AND v.library_id=s.libraryId
                     WHERE :set_id IS NULL OR s.id=:set_id""",
-                    params,
-                ).scalars()
-            )
+                params,
+            ):
+                attached[digest].add(library)
         return rows, attached
 
     return vault.db.run_immediate_read_task(read)
@@ -225,12 +233,20 @@ def _shelf(hub, pictures, attachments):
         ):
             verified[digest].add(row["structural_hash"])
     digests = json.dumps(sorted(verified.keys() | attachments))
+    recipe_libraries = defaultdict(set)
+    for picture in pictures:
+        recipe_libraries[picture["recipe"]].add(picture["library_id"])
+    libraries = {}
     models = []
     for row in hub.execute(
         """SELECT id, sha256, filename, kind, file_kind, file_size, provenance, param_count
            FROM model WHERE sha256 IN (SELECT value FROM json_each(?)) ORDER BY id""",
         (digests,),
     ):
+        digest = row["sha256"]
+        libraries[digest] = set(attachments.get(digest, ()))
+        for recipe in verified[digest]:
+            libraries[digest].update(recipe_libraries[recipe])
         name = _basename(row["filename"])
         models.append(
             ModelResponse(
@@ -244,7 +260,7 @@ def _shelf(hub, pictures, attachments):
                 }
             ).model_dump()
         )
-    return models
+    return models, libraries
 
 
 def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=None):
@@ -255,6 +271,7 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
     ):
         pictures, _ = _visible(vault, access, set_id)
         by_asset = {p["asset_id"]: p for p in pictures}
+        owners = {p["id"]: p["library_id"] for p in pictures}
         requested = request.query_params.get("assetId")
         graphs = {}
         with _hub(hub_path) as hub:
@@ -275,7 +292,7 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
                         _attach_graph(detail, graph, info)
                         details[key], graphs[key] = detail, graph
             if workflow_id == "worker:source-frame":
-                return details, member_ids, graphs
+                return details, member_ids, graphs, owners
             recorded = {pid: key for key, ids in member_ids.items() for pid in ids}
             variants = defaultdict(dict)
             wanted_base = workflow_id.partition("@")[0] if workflow_id else None
@@ -353,16 +370,35 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
                 if len(entries) > 1 and workflow_id is None and not has_other_members:
                     # Every member is represented on its own exact card.
                     details.pop(base, None)
-        return details, member_ids, graphs
+        return details, member_ids, graphs, owners
+
+    def catalog_workflows(request, access, set_id, workflow_id=None):
+        details, members, _, owners = workflow_details(
+            request, access, set_id, workflow_id
+        )
+        libraries = {
+            key: {owners[picture] for picture in members.get(key, ())}
+            for key in details
+        }
+        annotations = read_fields(vault, "workflow", libraries)
+        for key, detail in details.items():
+            fields = annotations.get(key, {})
+            card = detail["card"]
+            card["catalogEditable"] = can_edit(access, libraries[key])
+            card["name"] = fields.get("name") or card["name"]
+            detail["hidden"] = card["hidden"] = bool(fields.get("hidden"))
+            detail["notes"] = fields.get("notes")
+        return details, libraries
 
     @router.get("/workflows")
     def workflows(
         request: Request,
         set_id: int | None = Depends(selected_set),
         include_one_offs: bool = False,
+        include_hidden: bool = False,
         access=Depends(authorize),
     ):
-        details, _, _ = workflow_details(request, access, set_id)
+        details, _ = catalog_workflows(request, access, set_id)
         all_cards = [d["card"] for d in details.values()]
         one_offs = {
             c["id"]
@@ -373,13 +409,16 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
         }
         return {
             "cards": [
-                c for c in all_cards if include_one_offs or c["id"] not in one_offs
+                c
+                for c in all_cards
+                if (include_one_offs or c["id"] not in one_offs)
+                and (include_hidden or not c["hidden"])
             ],
             "editorSources": editor_sources(
                 vault, access, set_id, asset_id=request.query_params.get("assetId")
             ),
             "one_offs": len(one_offs),
-            "hidden": 0,
+            "hidden": sum(c["hidden"] for c in all_cards),
         }
 
     @router.get("/workflows/{workflow_id}")
@@ -389,10 +428,35 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
         set_id: int | None = Depends(selected_set),
         access=Depends(authorize),
     ):
-        details, _, _ = workflow_details(request, access, set_id, workflow_id)
+        details, _ = catalog_workflows(request, access, set_id, workflow_id)
         if workflow_id not in details:
             raise HTTPException(404, "Workflow not found")
         return details[workflow_id]
+
+    @router.patch("/workflows/{workflow_id}")
+    def edit_workflow(
+        workflow_id: str,
+        request: Request,
+        payload: WorkflowCardEdit,
+        set_id: int | None = Depends(selected_set),
+        access=Depends(authorize),
+    ):
+        require_catalog_edit(access)
+        changes = payload.model_dump(exclude_unset=True)
+        if not changes or changes.keys() - {"name", "notes", "hidden"}:
+            raise HTTPException(400, "Expected workflow name, notes or hidden state")
+        details, libraries = catalog_workflows(request, access, set_id, workflow_id)
+        if workflow_id not in details:
+            raise HTTPException(404, "Workflow not found")
+        if not libraries[workflow_id]:
+            raise HTTPException(409, "This workflow is supplied by the editor")
+        write_fields(
+            vault, access, "workflow", {workflow_id: libraries[workflow_id]}, changes
+        )
+        updated, _ = catalog_workflows(request, access, set_id, workflow_id)
+        if workflow_id not in updated:
+            raise HTTPException(404, "Workflow not found")
+        return updated[workflow_id]
 
     @router.get("/workflows/{workflow_id}/pictures")
     def workflow_pictures(
@@ -402,7 +466,9 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
         limit: int = Query(6, ge=1, le=MAX_SAMPLE_PICTURES),
         access=Depends(authorize),
     ):
-        details, member_ids, _ = workflow_details(request, access, set_id, workflow_id)
+        details, member_ids, _, _ = workflow_details(
+            request, access, set_id, workflow_id
+        )
         if workflow_id not in details:
             raise HTTPException(404, "Workflow not found")
         return member_ids.get(workflow_id, [])[:limit]
@@ -438,7 +504,7 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
             or info["libraryId"] != query["workspaceLibraryId"]
         ):
             raise HTTPException(404, "Workflow not found")
-        details, _, graphs = workflow_details(
+        details, _, graphs, _ = workflow_details(
             request, access, set_id, workflow_id, ref, managed=info
         )
         source = details.get(workflow_id, {}).get("card", {}).get("editorSource", {})
@@ -457,7 +523,68 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
     def read_models(access, set_id):
         pictures, attachments = _visible(vault, access, set_id, models=True)
         with _hub(hub_path) as hub:
-            return _shelf(hub, pictures, attachments)
+            models, libraries = _shelf(hub, pictures, attachments)
+        fields = read_fields(vault, "model", libraries)
+        for model in models:
+            digest = model["sha256"]
+            model["catalogEditable"] = model["file_kind"] != "engine" and can_edit(
+                access, libraries[digest]
+            )
+            changes = fields.get(digest, {})
+            model.update(changes)
+            if "base_model" in changes:
+                model["base_model_folded"] = model["base_model_canonical"] = fold(
+                    model["base_model"]
+                )
+                model["base_model_source"] = "user"
+        return models, libraries
+
+    @router.patch("/models")
+    def edit_models(
+        payload: ModelEditRequest,
+        set_id: int | None = Depends(selected_set),
+        access=Depends(authorize),
+    ):
+        require_catalog_edit(access)
+        changes = payload.model_dump(exclude_unset=True, exclude={"ids"})
+        ids = set(payload.ids)
+        if not changes or ("display_name" in changes and len(ids) != 1):
+            raise HTTPException(
+                400, "Choose fields to edit; rename one model at a time"
+            )
+        if "file_kind" in changes and changes["file_kind"] not in FILE_KINDS:
+            raise HTTPException(400, "Invalid model file kind")
+        if set(changes.get("capabilities") or ()) - set(CURATABLE_CAPABILITIES):
+            raise HTTPException(400, "Invalid feature")
+        if "trigger_words" in changes:
+            changes["trigger_words"] = list(
+                dict.fromkeys(
+                    word.strip()
+                    for word in changes["trigger_words"] or []
+                    if word.strip()
+                )
+            )
+        if "capabilities" in changes:
+            changes["capabilities"] = list(dict.fromkeys(changes["capabilities"] or []))
+        if "suggest_kind" in changes and changes["suggest_kind"] is None:
+            raise HTTPException(400, "Expected a kind suggestion preference")
+        models, libraries = read_models(access, set_id)
+        selected = [model for model in models if model["id"] in ids]
+        if len(selected) != len(ids):
+            raise HTTPException(404, "Model not found")
+        for model in selected:
+            if model["file_kind"] == "engine":
+                raise HTTPException(409, "Built-in engines cannot be edited")
+            if changes.get(
+                "file_kind", model["file_kind"]
+            ) == "adapter" and not changes.get("kind", model["kind"]):
+                raise HTTPException(400, "Choose an adapter algorithm")
+        writes = {model["sha256"]: libraries[model["sha256"]] for model in selected}
+        sent = list(changes)
+        if "file_kind" in changes or "suggest_kind" in changes:
+            changes["kind_decided"] = not changes.pop("suggest_kind", False)
+        write_fields(vault, access, "model", writes, changes)
+        return {"updated": sorted(ids), "fields": sent}
 
     @router.get("/adapters")
     def adapters(
@@ -471,9 +598,12 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
         return {
             "adapters": [
                 m
-                for m in read_models(access, set_id)
+                for m in read_models(access, set_id)[0]
                 if m["file_kind"] == file_kind
-                and q.casefold() in m["filename"].casefold()
+                and any(
+                    q.casefold() in (m[field] or "").casefold()
+                    for field in ("filename", "display_name")
+                )
             ]
         }
 
@@ -483,13 +613,16 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
         q: str = "",
         access=Depends(authorize),
     ):
-        rows = read_models(access, set_id)
+        rows, _ = read_models(access, set_id)
         return {
             "checkpoints": [
                 m
                 for m in rows
                 if m["file_kind"] == "checkpoint"
-                and q.casefold() in m["filename"].casefold()
+                and any(
+                    q.casefold() in (m[field] or "").casefold()
+                    for field in ("filename", "display_name")
+                )
             ]
         }
 
@@ -503,7 +636,7 @@ def make_native_workspace_router(vault, authorize, hub_path, editor_workflow=Non
 
     @router.get("/model-folders")
     def folders(set_id: int | None = Depends(selected_set), access=Depends(authorize)):
-        ids = [m["id"] for m in read_models(access, set_id)]
+        ids = [m["id"] for m in read_models(access, set_id)[0]]
         with _hub(hub_path) as hub:
             rows = hub.execute(
                 """SELECT f.id, f.kind, COUNT(*) AS file_count, SUM(CASE WHEN mf.state='present' THEN COALESCE(m.file_size,0) ELSE 0 END) AS present_bytes

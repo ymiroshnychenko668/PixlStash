@@ -194,7 +194,7 @@ const KINDS = {
 // cards exist at all — last, where the grid puts Problems.
 const SECTIONS = isDeviceCatalog ? [
   { label: "Workflow", kinds: ["type", "checkpoint", "source", "origin"] },
-  { label: "Show", kinds: ["hideOneOffs"] },
+  { label: "Show", kinds: ["hideOneOffs", "showHidden"] },
 ] : [
   { label: "Workflow", kinds: ["type", "checkpoint", "source", "origin"] },
   { label: "Quality", kinds: ["minRating"] },

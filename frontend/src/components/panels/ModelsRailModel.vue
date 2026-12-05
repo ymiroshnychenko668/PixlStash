@@ -7,7 +7,7 @@
     >
       <template #end>
         <button
-          v-if="!isDeviceCatalog" class="mrs-icon"
+          v-if="!isDeviceCatalog || (catalogCanEdit && row.catalogEditable)" class="mrs-icon"
           type="button"
           aria-label="Edit name, type and base model…"
           data-testid="mrm-rename"
@@ -37,6 +37,12 @@
         <div class="mrs-fact">
           <dt>Added</dt>
           <dd>{{ added || "–" }}</dd>
+        </div>
+        <div v-if="isDeviceCatalog && catalogCanEdit && row.catalogEditable" class="mrs-fact">
+          <dt>Trigger words</dt>
+          <button type="button" class="mrs-link-btn" @click="store.requestVerb('set-trigger-words')">
+            Edit trigger words…
+          </button>
         </div>
         <div v-if="trigger" class="mrs-fact mrm-trigger">
           <dt>Trigger word</dt>
@@ -126,6 +132,7 @@
 
 <script setup>
 import { isDeviceCatalog } from "../../corvus/profile";
+import { catalogCanEdit } from "../../corvus/catalogPermissions";
 /**
  * One model file, in the Models rail's inspector (#2168): what the file is,
  * the sets it is in, its training for a trained LoRA, and the pictures made

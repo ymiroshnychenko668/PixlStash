@@ -541,6 +541,15 @@
       />
     </div>
 
+    <div v-if="isDeviceCatalog && catalogCanEdit && onlyCard?.catalogEditable" class="selbar-float wfv-pill-host">
+      <div class="selbar" role="toolbar" aria-label="Selected workflow">
+        <AppButton size="sm" variant="ghost" icon-left="pencil" @click="startRename">Rename workflow</AppButton>
+        <AppButton size="sm" variant="ghost" @click="hideSelected(onlyCard.hidden)">
+          {{ onlyCard.hidden ? "Show workflow" : "Hide workflow" }}
+        </AppButton>
+      </div>
+    </div>
+
     <!-- Rename needs somewhere to type, and the card has nowhere: its name row
          is one line of four in a fixed block, and an inline field there would
          reflow the card it is editing. One small dialog instead. -->
@@ -583,6 +592,7 @@
 
 <script setup>
 import { isDeviceCatalog } from "../../corvus/profile";
+import { catalogCanEdit } from "../../corvus/catalogPermissions";
 /**
  * The Workflows grid (v1.12 Workflows & Recipes, F1a) — on `/workflows` since
  * F1b retired the shelf. See `docs/frontend_architecture.md` §5.
@@ -1376,7 +1386,7 @@ function moveCursor(index) {
 }
 
 function onKeyDown(event) {
-  if (isDeviceCatalog && ["Delete","Backspace","F2","h","ContextMenu"].includes(event.key)) return;
+  if (isDeviceCatalog && ["Delete","Backspace","h","ContextMenu"].includes(event.key)) return;
   // The sort popover owns its own keys, Escape included.
   if (sortMenuOpen.value) return;
   const entry = flatRows.value[cursorIndex.value];
@@ -1450,6 +1460,7 @@ function onKeyDown(event) {
       activeCardButton(".wf-card__info")?.click();
       return;
     case "F2":
+      if (isDeviceCatalog && !(catalogCanEdit.value && entry?.card?.catalogEditable)) return;
       // The rename key, everywhere a list has one. Single-selection only,
       // which is the gate the bar's button carries too.
       event.preventDefault();
