@@ -30,6 +30,7 @@ from pixlstash.corvus.identity import (
     workspace_return,
 )
 from pixlstash.corvus.native import make_native_router
+from pixlstash.corvus.native_material import make_native_material_router
 from pixlstash.corvus.native_workspace import make_native_workspace_router
 from pixlstash.corvus.pinterest import create_pinterest_router
 from pixlstash.corvus.publication import create_publication_router
@@ -51,6 +52,9 @@ def create_app(vault, identity, state_dir, frontend=None):
     )
     app.include_router(
         make_native_router(vault, identity.authorize), prefix="/api/v1/native"
+    )
+    app.include_router(
+        make_native_material_router(vault, identity), prefix="/api/v1/native"
     )
     app.include_router(make_gallery_router(vault, identity.authorize), prefix="/api/v1")
     app.include_router(
