@@ -532,6 +532,7 @@ jobs:
           tests/test_corvus_identity.py
           tests/test_corvus_inventory_edits.py
           tests/test_corvus_material.py
+          tests/test_corvus_personal_sets.py
           tests/test_corvus_pinterest.py
           tests/test_corvus_publication.py
           tests/test_corvus_rollback.py
