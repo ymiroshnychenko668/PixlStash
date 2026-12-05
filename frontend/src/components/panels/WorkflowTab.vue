@@ -5038,7 +5038,8 @@ async function checkInstalled(key, { quiet = false, fresh = false } = {}) {
     preflightAnswered.value = false;
     replacementsByFile.value = {};
   }
-  if (!key) return;
+  // The device editor resolves its installed graph through the workspace registry.
+  if (!key || isDeviceCatalog) return;
   try {
     // `fresh` after a pack update: the minute-old map is of the old nodes.
     const answer = await preflightWorkflowRun(
