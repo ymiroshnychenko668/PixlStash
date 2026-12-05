@@ -30,7 +30,10 @@ class ThumbnailBatch(BaseModel):
     ids: list[int]
 
 
-_NATIVE_CARD = _CARD + ", v.format, v.created_at, v.imported_at, v.size_bytes, v.score, v.favourite"
+_NATIVE_CARD = (
+    _CARD
+    + ", v.format, v.created_at, v.imported_at, v.size_bytes, v.score, v.favourite"
+)
 _SORTS = {
     "DATE": "v.created_at",
     "IMPORTED_AT": "v.imported_at",
@@ -38,8 +41,7 @@ _SORTS = {
 }
 
 
-# All publications in this profile are still images. Their user-visible names
-# are safe for the grid; the vault's object paths belong to the publisher.
+# The grid uses display names; vault object paths belong to the publisher.
 def _native_card(row, *, actor=None):
     card = _card(row)
     tags = (
@@ -162,7 +164,7 @@ def _tag_counts(conn, params, limit):
     return [dict(row) for row in rows.mappings()]
 
 
-def make_native_router(vault, authorize):
+def make_native_router(vault, authorize, video_reader=None):
     router = APIRouter()
     router.include_router(make_native_edit_router(vault, authorize))
 
@@ -375,8 +377,17 @@ def make_native_router(vault, authorize):
     def thumbnail(picture_id: int, access=Depends(authorize)):
         return read_media(vault, access, picture_id, thumbnail=True)
 
-    @router.get("/pictures/{picture_id:int}.{extension}")
-    def original(picture_id: int, extension: str, access=Depends(authorize)):
-        return read_media(vault, access, picture_id, extension=extension)
+    @router.api_route("/pictures/{picture_id:int}.{extension}", methods=["GET", "HEAD"])
+    def original(
+        request: Request, picture_id: int, extension: str, access=Depends(authorize)
+    ):
+        return read_media(
+            vault,
+            access,
+            picture_id,
+            extension=extension,
+            request=request,
+            video_reader=video_reader,
+        )
 
     return router

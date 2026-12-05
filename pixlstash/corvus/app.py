@@ -1,6 +1,7 @@
 """Restricted FastAPI entry point for a single MediaWorker-managed PixlStash vault."""
 
 import argparse
+from functools import partial
 from html import escape
 from contextlib import ExitStack, contextmanager
 import os
@@ -34,6 +35,7 @@ from pixlstash.corvus.native_workspace import make_native_workspace_router
 from pixlstash.corvus.pinterest import create_pinterest_router
 from pixlstash.corvus.publication import create_publication_router
 from pixlstash.corvus.updates import register_updates
+from pixlstash.corvus.video import worker_video
 
 
 def create_app(vault, identity, state_dir, frontend=None):
@@ -49,10 +51,14 @@ def create_app(vault, identity, state_dir, frontend=None):
     app.include_router(
         create_publication_router(vault, identity.publisher), prefix="/api/v1"
     )
+    video_reader = partial(worker_video, identity)
     app.include_router(
-        make_native_router(vault, identity.authorize), prefix="/api/v1/native"
+        make_native_router(vault, identity.authorize, video_reader),
+        prefix="/api/v1/native",
     )
-    app.include_router(make_gallery_router(vault, identity.authorize), prefix="/api/v1")
+    app.include_router(
+        make_gallery_router(vault, identity.authorize, video_reader), prefix="/api/v1"
+    )
     app.include_router(
         create_pinterest_router(
             identity.user,
@@ -113,6 +119,10 @@ def create_app(vault, identity, state_dir, frontend=None):
             set_id,
             asset_id=asset_id or request.query_params.get("assetId"),
         ):
+            # Historical picture prompts use the image loader. The video
+            # workflow belongs to the deployed editor and is described by the shell.
+            if source.get("format") == "MP4":
+                continue
             section = identity.editor_section(
                 request, access, source["libraryId"], source["assetId"]
             )
@@ -147,17 +157,24 @@ def create_app(vault, identity, state_dir, frontend=None):
         if not sources:
             raise HTTPException(404, "Picture not found")
         source = sources[0]
-        available = (
-            request.query_params.get("readonly") != "1"
-            and identity.editor_section(
+        section = (
+            identity.editor_section(
                 request, access, source["libraryId"], source["assetId"]
             )
-            is not None
+            if request.query_params.get("readonly") != "1"
+            else None
+        )
+        video = source.get("format") == "MP4"
+        available = section is not None and (
+            not video
+            or (section.get("editorWorkflow") or {}).get("workflowId")
+            == "worker:source-video"
         )
         return {
             "assetId": source["assetId"],
             "libraryId": source["libraryId"],
             "available": available,
+            **({"format": "MP4"} if video else {}),
         }
 
     @app.get("/models")

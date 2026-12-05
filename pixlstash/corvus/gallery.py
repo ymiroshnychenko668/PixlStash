@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints
 # Membership and publication are checked even for direct file requests.
 _VISIBLE = """
     SELECT p.id, p.original_file_name AS title, p.file_path, p.format,
-           p.score, p.favourite, p.width, p.height, p.size_bytes, p.created_at, p.imported_at, a.asset_id, a.library_id, a.service_tags,
+           p.score, p.favourite, p.width, p.height, p.size_bytes, p.created_at, p.imported_at, a.asset_id, a.library_id, a.service_tags, a.sha256,
            a.attributes, l.set_id
     FROM json_each(:assets) grant_row
     JOIN corvus_publication a ON a.asset_id = json_extract(grant_row.value, '$[0]')
@@ -184,14 +184,27 @@ def _picture(conn, params, columns):
     return row
 
 
-def read_media(vault, access, picture_id, *, thumbnail=False, extension=None):
+def read_media(
+    vault,
+    access,
+    picture_id,
+    *,
+    thumbnail=False,
+    extension=None,
+    request=None,
+    video_reader=None,
+):
     row = vault.db.run_immediate_read_task(
         lambda session: _picture(
             session.connection(),
             _scope(access, picture_id=picture_id),
-            "SELECT v.file_path, v.format",
+            "SELECT v.file_path, v.format, v.library_id, v.asset_id, v.size_bytes, v.sha256",
         )
     )
+    if not thumbnail and row["format"] == "MP4":
+        if video_reader is None or (extension and extension.lower() != "mp4"):
+            raise HTTPException(404, "Video not found")
+        return video_reader(request, access, row)
     root = Path(vault.image_root).resolve()
     file = root / row["file_path"]
     if thumbnail:
@@ -279,7 +292,7 @@ def change_membership(vault, access, set_id, picture_ids, *, add):
     return vault.db.run_task(change)
 
 
-def make_gallery_router(vault, authorize):
+def make_gallery_router(vault, authorize, video_reader=None):
     router = APIRouter()
 
     @router.get("/corvus/assets/{asset_id}")
@@ -413,8 +426,10 @@ def make_gallery_router(vault, authorize):
     def thumbnail(picture_id: int, access=Depends(authorize)):
         return read_media(vault, access, picture_id, thumbnail=True)
 
-    @router.get("/pictures/{picture_id}/original")
-    def original(picture_id: int, access=Depends(authorize)):
-        return read_media(vault, access, picture_id)
+    @router.api_route("/pictures/{picture_id}/original", methods=["GET", "HEAD"])
+    def original(request: Request, picture_id: int, access=Depends(authorize)):
+        return read_media(
+            vault, access, picture_id, request=request, video_reader=video_reader
+        )
 
     return router

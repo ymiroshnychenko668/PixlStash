@@ -8,11 +8,20 @@ from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from PIL import Image, ImageOps, UnidentifiedImageError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 Identifier = Annotated[str, Field(min_length=1, max_length=255)]
 LibraryHeader = Annotated[Identifier, Header(alias="X-Corvus-Library-Id")]
@@ -49,6 +58,35 @@ class Publication(BaseModel):
     attributes: list[Attribute] | None = None
 
 
+PositiveSize = Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+
+
+class VideoReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    contentType: Literal["video/mp4"]
+    title: Identifier
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    sizeBytes: PositiveSize
+    width: PositiveSize
+    height: PositiveSize
+
+
+async def _video_reference(
+    request: Request, video: Annotated[str | None, Form()] = None
+):
+    values = (await request.form()).getlist("video")
+    if not values:
+        return None
+    # An empty or ambiguous reference must never import its poster as a photo.
+    if len(values) != 1 or not video:
+        raise HTTPException(422, "Expected one video reference")
+    try:
+        return VideoReference.model_validate_json(video)
+    except ValidationError:
+        raise HTTPException(422, "Invalid video reference") from None
+
+
 @contextmanager
 def _write(session):
     connection = session.connection()
@@ -74,13 +112,18 @@ def _require_library(sql, library_id):
 
 def _get_publication(sql, asset_id):
     return (
-        sql("SELECT * FROM corvus_publication WHERE asset_id=?", (asset_id,))
+        sql(
+            """SELECT c.*, p.format, p.width, p.height, p.size_bytes, p.original_file_name, p.file_path
+               FROM corvus_publication c LEFT JOIN picture p ON p.id = c.picture_id
+               WHERE c.asset_id=?""",
+            (asset_id,),
+        )
         .mappings()
         .first()
     )
 
 
-def _inspect_image(file):
+def _inspect_image(file, video=None):
     try:
         with Image.open(file) as image:
             if image.format not in {"JPEG", "PNG"}:
@@ -91,6 +134,14 @@ def _inspect_image(file):
             ImageOps.exif_transpose(image).convert("RGB").save(thumb, "WEBP")
     except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
         raise HTTPException(415, "Invalid image") from None
+    if video is not None:
+        return (
+            "MP4",
+            (video.width, video.height),
+            thumb.getvalue(),
+            video.sha256,
+            video.sizeBytes,
+        )
     file.seek(0)
     sha256 = hashlib.sha256()
     length = 0
@@ -114,7 +165,7 @@ def _fsync_directory(path):
 
 
 def _recover_files(session, image_root):
-    # This private directory contains only our original/thumbnail pairs.
+    # Videos have a thumbnail here. Their original stays in MediaWorker.
     # A crash before INSERT commits, or after DELETE commits, can strand one.
     with _write(session) as sql:
         directory = image_root / _OBJECTS
@@ -122,13 +173,15 @@ def _recover_files(session, image_root):
         _fsync_directory(directory.parent)
         _fsync_directory(image_root)
         files = sql(
-            """SELECT p.file_path FROM corvus_publication c
+            """SELECT p.file_path, p.format FROM corvus_publication c
                JOIN picture p ON p.id=c.picture_id WHERE c.state != 'deleted'"""
         )
         keep = set()
-        for (relative,) in files:
+        for relative, fmt in files:
             path = image_root / relative
-            keep.update((path, Path(str(path) + ".thumb.webp")))
+            keep.add(Path(str(path) + ".thumb.webp"))
+            if fmt != "MP4":
+                keep.add(path)
         for path in directory.iterdir():
             if path.is_file() and path not in keep:
                 path.unlink()
@@ -171,18 +224,39 @@ def _import(session, image_root, library_id, asset_id, title, file, image_info):
                 raise HTTPException(410, "Asset deleted")
             if row["sha256"] != digest:
                 raise HTTPException(409, "Import key already used with different bytes")
+            if row["format"] != fmt:
+                raise HTTPException(
+                    409, "Import key already used with a different format"
+                )
+            if fmt == "MP4":
+                projection = (
+                    row["original_file_name"],
+                    row["width"],
+                    row["height"],
+                    row["size_bytes"],
+                )
+                if projection != (title, width, height, size):
+                    raise HTTPException(
+                        409, "Video reference already bound with different metadata"
+                    )
+                poster = image_root / (row["file_path"] + ".thumb.webp")
+                if poster.read_bytes() != thumbnail:
+                    raise HTTPException(
+                        409, "Video reference already bound with a different poster"
+                    )
             return {"task_id": row["task_id"]}
 
         task_id = str(uuid4())
-        extension = "jpg" if fmt == "JPEG" else "png"
+        extension = {"JPEG": "jpg", "PNG": "png", "MP4": "mp4"}[fmt]
         relative = f"{_OBJECTS}/{task_id}.{extension}"
         path = image_root / relative
         thumb = Path(str(path) + ".thumb.webp")
         try:
-            with path.open("xb") as out:
-                shutil.copyfileobj(file, out, _CHUNK)
-                out.flush()
-                os.fsync(out.fileno())
+            if fmt != "MP4":
+                with path.open("xb") as out:
+                    shutil.copyfileobj(file, out, _CHUNK)
+                    out.flush()
+                    os.fsync(out.fileno())
             with thumb.open("xb") as out:
                 out.write(thumbnail)
                 out.flush()
@@ -354,7 +428,7 @@ def _set_publication(session, asset_id, change):
 def _purge_files(root, task_id):
     # The UUID is generated by the import and unique for all time, including
     # tombstones. A later publication can never adopt one of these paths.
-    for ext in ("png", "jpg"):
+    for ext in ("png", "jpg", "mp4"):
         base = root / _OBJECTS / f"{task_id}.{ext}"
         base.unlink(missing_ok=True)
         Path(str(base) + ".thumb.webp").unlink(missing_ok=True)
@@ -377,9 +451,25 @@ def create_publication_router(vault, require_service):
         file: Annotated[UploadFile, File()],
         library_id: LibraryHeader,
         asset_id: AssetHeader,
+        video: Annotated[VideoReference | None, Depends(_video_reference)],
     ):
-        info = _inspect_image(file.file)
-        title = Path((file.filename or "image").replace("\\", "/")).name
+        if video is not None:
+            try:
+                if (
+                    str(UUID(library_id)) != library_id
+                    or str(UUID(asset_id)) != asset_id
+                ):
+                    raise ValueError
+            except ValueError:
+                raise HTTPException(
+                    422, "Video references require UUID library and asset IDs"
+                ) from None
+        info = _inspect_image(file.file, video)
+        title = (
+            video.title
+            if video is not None
+            else Path((file.filename or "image").replace("\\", "/")).name
+        )
         return vault.db.run_task(
             _import, root, library_id, asset_id, title, file.file, info
         )

@@ -19,18 +19,24 @@ def editor_sources(vault, access, set_id, *, asset_id=None, picture_id=None):
         if set_id is not None:
             _set(conn, params)
         # The editor is enabled per library. Without an explicit source, sample
-        # one visible JPEG/PNG per library for the deployed workflow card.
+        # one visible source per library for each deployed editor (image or video).
         rows = conn.exec_driver_sql(
             f"""WITH visible AS ({_VISIBLE}), ranked AS (
-                    SELECT id, library_id, asset_id, row_number() OVER (
-                        PARTITION BY library_id ORDER BY id DESC
+                    SELECT id, library_id, asset_id, format, row_number() OVER (
+                        PARTITION BY library_id, (upper(format)='MP4') ORDER BY id DESC
                     ) AS position FROM visible
-                    WHERE upper(format) IN ('JPEG','PNG') AND (:asset_id IS NULL OR asset_id=:asset_id)
+                    WHERE upper(format) IN ('JPEG','PNG','MP4') AND (:asset_id IS NULL OR asset_id=:asset_id)
                 )
-                SELECT id AS pictureId, library_id AS libraryId, asset_id AS assetId
+                SELECT id AS pictureId, library_id AS libraryId, asset_id AS assetId, format
                 FROM ranked WHERE position=1 ORDER BY id DESC""",
             params,
         ).mappings()
-        return [dict(row) for row in rows]
+        sources = []
+        for row in rows:
+            source = dict(row)
+            if source["format"] != "MP4":
+                del source["format"]
+            sources.append(source)
+        return sources
 
     return vault.db.run_immediate_read_task(read)

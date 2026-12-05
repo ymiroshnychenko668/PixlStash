@@ -227,8 +227,10 @@ describe("Lightbox local media commands", () => {
   });
 
   it("Copy current frame draws the displayed video frame into PNG", async () => {
-    const wrapper = await openLightbox({ format: "mp4", original_file_name: "clip.mp4" });
+    const wrapper = await openLightbox({ format: "MP4", original_file_name: "camera-1.jpg" });
     const video = wrapper.find(".lightbox-video").element;
+    expect(video.src).toBe("http://test/pictures/7.mp4");
+    expect(video.controls).toBe(true);
     for (const [property, value] of [
       ["readyState", 2],
       ["videoWidth", 1920],

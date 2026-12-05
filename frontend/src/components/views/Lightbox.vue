@@ -363,6 +363,7 @@
                 <template v-if="isSupportedVideoFile(getLightboxFormat(image))">
                   <video
                     v-if="!videoError"
+                    :key="videoSrc"
                     ref="videoRef"
                     :src="videoSrc"
                     class="lightbox-video"
@@ -701,7 +702,7 @@
             @dblclick.stop
           >
             <Tooltip
-              :text="isDeviceCatalog ? 'Edit this picture in ComfyUI' : 'Edit this picture: mark an area, describe the change, run it'"
+              :text="isDeviceCatalog ? 'Open in ComfyUI' : 'Edit this picture: mark an area, describe the change, run it'"
               shortcut="E"
               activator="parent"
             />
@@ -954,8 +955,11 @@
           <template #quick-changes>
             <div v-if="isDeviceCatalog" class="lightbox-quick">
               <div class="section-label section-label--on-dark">Workflow</div>
-              <AppButton size="sm" variant="primary" on-dark icon-left="play" :disabled="editor.opening.value" @click="editor.launch">
-                Open in ComfyUI
+              <AppButton size="sm" variant="primary" on-dark icon-left="play" :disabled="editor.opening.value" @click="editor.launch()">
+                {{ isCatalogVideo ? "Open video in ComfyUI" : "Open in ComfyUI" }}
+              </AppButton>
+              <AppButton v-if="isCatalogVideo" size="sm" on-dark :disabled="editor.opening.value || !videoFrame.ready.value" @click="openVideoFrame">
+                Open this frame in ComfyUI
               </AppButton>
               <p v-if="editor.error.value" class="edit-note" role="alert">{{ editor.error.value }}</p>
             </div>
@@ -1149,6 +1153,7 @@
 
 <script setup>
 import { useCatalogEditor } from "../../corvus/useCatalogEditor";
+import { useVideoFrame } from "../../corvus/useVideoFrame";
 import { isDeviceCatalog } from "../../corvus/profile";
 import { withRef } from "../../utils/withRef.js";
 import {
@@ -1486,8 +1491,8 @@ const recipeTabShown = ref(false);
 // recipe: a holiday photo gets Edit too. It holds the picture's Quick changes
 // (rotate, crop, filters) as well as the edit workflows, so a machine without
 // a ComfyUI gets the tab with only those. Absent rather than disabled when it
-// cannot be used, by the Recipe tab's rule, and absent on a video (the
-// design's answer: no edit workflow takes one yet).
+// cannot be used, by the Recipe tab's rule. The device catalog checks the
+// source with the workspace, which may also offer a workflow for a video.
 //
 // The PANEL hangs off `editTabAvailable` alone, so stepping over a video hides
 // the tab without unmounting the typed instruction or a run in flight.
@@ -1496,7 +1501,7 @@ const editTabShown = computed(
   () =>
     editTabAvailable.value &&
     !!image.value?.id &&
-    !isSupportedVideoFile(getLightboxFormat(image.value)),
+    (isDeviceCatalog || !isSupportedVideoFile(getLightboxFormat(image.value))),
 );
 // Why rotate, Upscale… and Filters… are greyed while the Edit tab holds a
 // selection: it marks where a Run edit goes, and none of those reads it.
@@ -4359,6 +4364,12 @@ function clearDrawMode() {
 
 const imgRef = ref(null);
 const videoRef = ref(null);
+const isCatalogVideo = computed(() => isDeviceCatalog && MediaFormat(image.value) === "mp4");
+const videoFrame = useVideoFrame(computed(() => isCatalogVideo.value && editor.available.value ? videoRef.value : null));
+function openVideoFrame() {
+  const frameTimeMs = videoFrame.pauseAtFrame();
+  if (frameTimeMs !== null) editor.launch({ frameTimeMs });
+}
 const lightboxCanvasRef = ref(null);
 const mediaInnerRef = ref(null);
 const videoMeta = ref({ duration: null });

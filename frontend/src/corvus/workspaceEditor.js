@@ -2,6 +2,11 @@ import { sessionContext } from "../utils/apiClient";
 import { addCatalogScope, catalogSetId, catalogWorkspaces, workspaceFrame } from "./profile";
 
 export const sourceFrameId = "worker:source-frame";
+const sourceVideoId = "worker:source-video";
+
+export function isSourceWorkflow(id) {
+  return id === sourceFrameId || id === sourceVideoId;
+}
 
 export function inEditorFrame() {
   return catalogWorkspaces && workspaceFrame(sessionContext.value?.workspaceOrigin);
@@ -15,8 +20,11 @@ export async function readEditorPicture(pictureId, signal) {
   return response.ok ? response.json() : null;
 }
 
-function validDescription(value) {
-  return value?.workflowId === sourceFrameId && typeof value.name === "string" && value.name.trim() &&
+function validDescription(value, source) {
+  const format = source.format?.toUpperCase();
+  // Older catalog responses only describe still images and omit the format.
+  const expected = format === "MP4" ? sourceVideoId : sourceFrameId;
+  return value?.workflowId === expected && typeof value.name === "string" && value.name.trim() &&
     /^[0-9a-f]{64}$/.test(value.graphRef) && value.graph && typeof value.graph === "object" &&
     !Array.isArray(value.graph) && Object.keys(value.graph).length > 0 &&
     Object.values(value.graph).every(node => typeof node?.class_type === "string");
@@ -48,7 +56,7 @@ export function describeEditor(source, signal) {
       if (event.source !== parent || event.origin !== origin || reply?.type !== "workspace.editor.description" ||
           reply.requestId !== requestId || reply.libraryId !== libraryId || reply.assetId !== assetId) return;
       finish(inEditorFrame() && sessionContext.value?.workspaceOrigin === origin && actorKey() === actor &&
-        validDescription(reply.editorWorkflow) ? reply.editorWorkflow : null);
+        validDescription(reply.editorWorkflow, source) ? reply.editorWorkflow : null);
     }
     const timer = setTimeout(cancel, 5000);
     window.addEventListener("message", receive);

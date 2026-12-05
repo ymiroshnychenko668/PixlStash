@@ -15,7 +15,7 @@
 
 import { apiClient, appendShareToken, API_BASE_URL } from "../utils/apiClient";
 import {
-  describeEditor, describedWorkflow, inEditorFrame, readEditorPicture, sourceFrameId,
+  describeEditor, describedWorkflow, inEditorFrame, isSourceWorkflow, readEditorPicture,
 } from "../corvus/workspaceEditor";
 import { unwrap } from "../utils/unwrap";
 
@@ -72,13 +72,15 @@ export async function listWorkflowCards({
   const body = await unwrap(apiClient.get(`/workflows${query}`));
   let cards = Array.isArray(body?.cards) ? body.cards : [];
   if (inEditorFrame()) {
-    cards = cards.filter(card => card.id !== sourceFrameId);
-    // The BFF ranks one scoped input per library. Only the workspace knows
-    // which of those inputs the current operator may edit.
+    cards = cards.filter(card => !isSourceWorkflow(card.id));
     const sources = body.editorSources || [];
     const descriptions = await Promise.all(sources.map(source => describeEditor(source)));
-    const index = descriptions.findIndex(Boolean);
-    if (index !== -1) cards = [...cards, describedWorkflow(sources[index], descriptions[index]).card];
+    const shown = new Set();
+    for (const [index, description] of descriptions.entries()) {
+      if (!description || shown.has(description.workflowId)) continue;
+      cards.push(describedWorkflow(sources[index], description).card);
+      shown.add(description.workflowId);
+    }
   }
   return {
     cards,
@@ -89,7 +91,7 @@ export async function listWorkflowCards({
 
 /** Latest accessible publication IDs for the workflow inspector. */
 export async function getWorkflowPictures(workflowId, limit) {
-  if (workflowId === sourceFrameId && inEditorFrame()) return [];
+  if (isSourceWorkflow(workflowId) && inEditorFrame()) return [];
   return unwrap(apiClient.get(wf(workflowId, "/pictures"), { params: {limit} }));
 }
 
@@ -102,12 +104,12 @@ export async function getWorkflowPictures(workflowId, limit) {
  * @returns {Promise<{card: Object, notes: ?string, hidden: boolean, variants: Array<Object>, pins: ?Array<Object>}>}
  */
 export async function getWorkflowCard(workflowId, { assetId, source, signal } = {}) {
-  if (workflowId === sourceFrameId && inEditorFrame()) {
+  if (isSourceWorkflow(workflowId) && inEditorFrame()) {
     if (!source) throw Error("No scoped picture selected.");
     const item = await readEditorPicture(source.pictureId, signal);
     if (item?.libraryId !== source.libraryId || item?.assetId !== source.assetId) throw Error("Picture is unavailable.");
     const description = await describeEditor(item, signal);
-    if (!description) throw Error("The editor is unavailable.");
+    if (description?.workflowId !== workflowId) throw Error("The editor is unavailable.");
     return describedWorkflow(source, description);
   }
   const url = wf(workflowId);

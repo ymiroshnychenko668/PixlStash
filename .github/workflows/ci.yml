@@ -532,6 +532,8 @@ jobs:
           tests/test_corvus_identity.py
           tests/test_corvus_pinterest.py
           tests/test_corvus_publication.py
+          tests/test_corvus_video_access.py
+          tests/test_corvus_video_publication.py
           tests/test_cpu_query_encoders.py
           tests/test_database_engine_config.py
           tests/test_dedup_mixed_stacks.py
