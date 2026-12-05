@@ -229,7 +229,8 @@
 <script setup>
 import { computed, ref, useId, watch } from "vue";
 import { isDeviceCatalog } from "../../corvus/profile";
-import { canEditCatalogLibrary, isReadOnly } from "../../utils/apiClient";
+import { isReadOnly } from "../../utils/apiClient";
+import { canEditCatalogLibrary } from "../../corvus/catalogPermissions";
 import {
   openPictureLocation,
   pictureThumbnailUrl,

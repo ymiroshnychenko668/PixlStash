@@ -338,7 +338,8 @@
 
 <script setup>
 import { ref, computed, nextTick, onUnmounted, useId, watch } from "vue";
-import { API_BASE_URL, canEditCatalogLibrary, isReadOnly } from "../../utils/apiClient";
+import { API_BASE_URL, isReadOnly } from "../../utils/apiClient";
+import { canEditCatalogLibrary } from "../../corvus/catalogPermissions";
 import { isDeviceCatalog } from "../../corvus/profile";
 import {
   patchPicture,
