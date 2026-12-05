@@ -11,6 +11,7 @@ import {
   operationBatchHeaders,
 } from "../utils/apiClient";
 import { unwrap } from "../utils/unwrap";
+import { isDeviceCatalog } from "../corvus/profile";
 
 /**
  * The URL a browser loads a picture's thumbnail from.
@@ -320,11 +321,8 @@ export async function getPictureMetadata(
   if (smartScore) params.set("smart_score", "true");
   if (cacheBuster != null) params.set("cb", String(cacheBuster));
   const query = params.toString();
-  return unwrap(apiClient.get(
-    query
-      ? `/pictures/${id}/metadata?${query}`
-      : `/pictures/${id}/metadata`,
-  ));
+  const resource = isDeviceCatalog ? "catalog-metadata" : "metadata";
+  return unwrap(apiClient.get(`/pictures/${id}/${resource}${query ? "?" + query : ""}`));
 }
 
 /**
