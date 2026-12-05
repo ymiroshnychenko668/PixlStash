@@ -2596,6 +2596,35 @@ describe("favourites (#1578)", () => {
     );
   });
 
+  it("opens a covered catalog card through the inspector or its scoped R shortcut", async () => {
+    const profile = await import("../../corvus/profile");
+    const editors = await import("../../corvus/useCatalogEditor");
+    const mode = vi.spyOn(profile, "isDeviceCatalog", "get").mockReturnValue(true);
+    const launch = vi.fn();
+    const editor = vi.spyOn(editors, "useCatalogEditor").mockImplementation((id, selected) => ({
+      available:{value:true}, opening:{value:false}, error:{value:""},
+      launch:() => launch(id.value, selected.value.editorSource),
+    }));
+    try {
+      const source = {pictureId:1,workflowId:"history@abc",graphRef:"a".repeat(64)};
+      listWorkflowCards.mockResolvedValue({ cards:[card(source.workflowId, {
+        covers:[{url:"/pic.webp",picture_id:1}], editorSource:source,
+      })] });
+      const wrapper = await grid();
+      const row = wrapper.find(".wfv-row");
+      expect(row.findAll("button").some(btn => /Run it/.test(btn.text()))).toBe(false);
+      const inspector = vi.spyOn(useSidebarStore(),"showCardInInspector");
+      await row.trigger("dblclick");
+      expect(inspector).toHaveBeenCalledWith("workflows");
+      await row.trigger("keydown",{key:"r"});
+      expect(launch).toHaveBeenCalledExactlyOnceWith(1,source);
+      expect(useRunDialogStore().source).toBeFalsy();
+    } finally {
+      editor.mockRestore();
+      mode.mockRestore();
+    }
+  });
+
   it("R and H typed into Search are text, not Run or Favourite", async () => {
     const wrapper = await grid();
     const openRun = vi.spyOn(useRunDialogStore(), "openRun").mockImplementation(() => {});
