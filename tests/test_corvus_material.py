@@ -90,6 +90,9 @@ def test_material_description_and_curation_follow_the_current_worker_decision(
                 )
             )
             assert stored == [(4, 1), (None, 0)]
+            metadata = c.get(path + "/catalog-metadata", params=params).json()
+            assert metadata["score"] == 4
+            assert metadata["favourite"]
             scope.editable_library_ids.clear()
             assert not c.get(path + "/catalog-metadata", params=params).json()[
                 "catalogEditable"
