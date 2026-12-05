@@ -530,6 +530,8 @@ jobs:
           tests/test_comfyui_workflow_extraction.py
           tests/test_corvus_gallery.py
           tests/test_corvus_identity.py
+          tests/test_corvus_inventory_edits.py
+          tests/test_corvus_material.py
           tests/test_corvus_pinterest.py
           tests/test_corvus_publication.py
           tests/test_cpu_query_encoders.py
