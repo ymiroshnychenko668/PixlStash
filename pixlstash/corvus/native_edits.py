@@ -7,6 +7,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, StringConstraints
 
+from sqlalchemy import update
+
+from pixlstash.db_models.picture_set import PictureSet
 from pixlstash.corvus.gallery import (
     _CARD,
     _SETS,
@@ -55,6 +58,9 @@ def make_native_edit_router(vault, authorize):
             "id": str(row["id"]),
             "setId": str(row["id"]),
             "personal": True,
+            "description": body.description,
+            "set_icon": body.set_icon,
+            "set_color": body.set_color,
             "picture_count": 0,
             "thumbnail_url": None,
             "top_picture_ids": [],
@@ -62,20 +68,24 @@ def make_native_edit_router(vault, authorize):
         return {"status": "success", "picture_set": item}
 
     @router.patch("/picture_sets/{set_id:int}")
-    def rename_set(set_id: int, body: PersonalCollection, access=Depends(authorize)):
-        def rename(session):
+    def edit_set(set_id: int, body: PersonalCollection, access=Depends(authorize)):
+        def edit(session):
             conn = session.connection()
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             collection = _personal_collection(conn, access, set_id)
             if collection["libraryId"] != body.libraryId:
                 raise HTTPException(404, "Collection not found")
-            conn.exec_driver_sql(
-                "UPDATE pictureset SET name=? WHERE id=?", (body.name, set_id)
+            fields = body.model_dump(
+                include={"name", "description", "set_icon", "set_color"},
+                exclude_unset=True,
+            )
+            session.execute(
+                update(PictureSet).where(PictureSet.id == set_id).values(**fields)
             )
             session.commit()
             return {"status": "success"}
 
-        return vault.db.run_task(rename)
+        return vault.db.run_task(edit)
 
     @router.delete("/picture_sets/{set_id:int}")
     def delete_set(set_id: int, access=Depends(authorize)):

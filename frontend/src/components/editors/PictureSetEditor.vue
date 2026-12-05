@@ -2,7 +2,7 @@
   <AppDialog
     :open="open"
     :title="dialogTitle"
-    :size="isDeviceCatalog ? 'sm' : 'lg'"
+    size="lg"
     @close="emit('close')"
   >
     <!-- Two columns rather than one tall stack, so the form stops outgrowing
@@ -45,7 +45,7 @@
           label="Library"
           :options="catalogLibraries"
         />
-        <Tooltip v-if="!isDeviceCatalog" :text="isLockedSet ? LOCK_REASON : ''">
+        <Tooltip :text="isLockedSet ? LOCK_REASON : ''">
           <template #activator="{ props: tipProps }">
             <AppTextarea
               v-bind="tipProps"
@@ -94,7 +94,6 @@
 
       <!-- Appearance row -->
       <div
-        v-if="!isDeviceCatalog"
         class="appearance-row editor-span"
         :class="{ 'appearance-row--locked': isLockedSet }"
       >
@@ -393,8 +392,8 @@ watch(
 async function submitSet() {
   if (!isValid.value) return;
   if (isDeviceCatalog) {
-    const { id, name, libraryId } = localSet.value;
-    await saveSetFromEditor({ id, name: name.trim(), libraryId });
+    const { id, name, libraryId, description, set_icon, set_color } = localSet.value;
+    await saveSetFromEditor({ id, name: name.trim(), libraryId, description, set_icon, set_color });
     return;
   }
   // A locked set only accepts an unlock: sending the other (unchanged, but
